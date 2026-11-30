@@ -1,5 +1,58 @@
 (function () {
-  const floor=10**(-42/20), rmsTarget=10**(-18/20), peakLimit=0.98;
+  const floor=10**(-48/20), gatePower=10**(-36/10), rmsTarget=10**(-15/20), peakLimit=0.98;
+  const volumeKey='vjbot_teacher_volume', outputs=new Set();
+  let volume=100, ceiling;
+  const clampVolume=value=>Math.min(150,Math.max(70,Math.round(value)));
+  const readVolume=()=>{
+    const value=Number(window.localStorage?.getItem(volumeKey) || 100);
+    return Number.isFinite(value) ? clampVolume(value) : 100;
+  };
+  try {volume=readVolume();} catch { /* Storage can be disabled. */ }
+  function refreshVolume() {
+    for (const output of outputs) output();
+    for (const [input,readout] of volumeControls) {
+      input.value=String(volume);readout.textContent=`${volume}%`;
+      input.setAttribute('aria-valuetext',`${volume}%`);
+    }
+  }
+  const volumeControls=[];
+  for (const id of ['voice-v2-volume','live-volume']) {
+    const input=window.document?.getElementById(id), readout=window.document?.getElementById(id+'-value');
+    if (!input || !readout) continue;
+    volumeControls.push([input,readout]);
+    input.addEventListener('input',()=>{
+      volume=clampVolume(Number(input.value));
+      try {window.localStorage?.setItem(volumeKey,String(volume));} catch { /* Still apply it in this tab. */ }
+      refreshVolume();
+    });
+  }
+  window.addEventListener?.('storage',event=>{
+    if (event.key!==volumeKey && event.key!==null) return;
+    try {volume=readVolume();refreshVolume();} catch { /* Leave the current level intact. */ }
+  });
+  refreshVolume();
+
+  function createOutput(context,destination=context.destination) {
+    if (!context.createDynamicsCompressor || !context.createWaveShaper) return null;
+    const input=context.createGain(), compressor=context.createDynamicsCompressor();
+    const headroom=context.createGain(),limit=context.createWaveShaper();
+    compressor.threshold.value=-6;compressor.knee.value=3;compressor.ratio.value=6;
+    compressor.attack.value=0.003;compressor.release.value=0.08;
+    // Give the soft ceiling room for transients that escape the compressor attack.
+    // Preserve unity at ordinary speech levels instead of hard clipping at ±1.
+    const range=8,knee=0.8;
+    headroom.gain.value=1/range;
+    ceiling??=Float32Array.from({length:2049},(_,i)=>{
+      const sample=range*(i/1024-1),magnitude=Math.abs(sample),room=peakLimit-knee;
+      return magnitude<=knee ? sample : Math.sign(sample)*(knee+room*Math.tanh((magnitude-knee)/room));
+    });
+    limit.curve=ceiling;
+    input.connect(compressor).connect(headroom).connect(limit).connect(destination);
+    input.gain.value=volume/100;
+    const update=()=>input.gain.setTargetAtTime(volume/100,context.currentTime,0.02);
+    outputs.add(update);
+    return {input,disconnect(){outputs.delete(update);input.disconnect();compressor.disconnect();headroom.disconnect();limit.disconnect();}};
+  }
   const pause={start:0,inline:0.055,sentence:0.2,arrow:0.26,blank:0.5};
   const maxSeconds=90;
   function bounded(promise,signal,milliseconds,detail) {
@@ -23,6 +76,7 @@
     let next=0, closed=false;
     let previousVoice, previousModel, previousGain;
     const active=new Set();
+    let output;
     let tail=Promise.resolve();
     async function append(segment) {
       await ready;
@@ -42,42 +96,49 @@
         for (let i=channel.length-1;i>last;i--) if (Math.abs(channel[i])>=floor) {last=i;break;}
       }
       if (last<first) throw new Error('Nhà cung cấp trả về đoạn âm thanh im lặng.');
-      const samples=last-first+1;
-      let squares=0,peak=0;
-      for (const channel of channels) for(let i=first;i<=last;i++) {
-        const sample=channel[i];squares+=sample*sample;peak=Math.max(peak,Math.abs(sample));
+      let squares=0,samples=0,allSquares=0,peak=0;
+      const frame=Math.round(buffer.sampleRate*0.02);
+      for (let at=first;at<=last;at+=frame) {
+        let power=0;
+        const end=Math.min(last+1,at+frame), count=(end-at)*channels.length;
+        for (const channel of channels) for (let i=at;i<end;i++) {
+          const sample=channel[i];power+=sample*sample;peak=Math.max(peak,Math.abs(sample));
+        }
+        allSquares+=power;
+        if (power/count>=gatePower) {squares+=power;samples+=count;}
       }
+      const mean=samples ? squares/samples : allSquares/((last-first+1)*channels.length);
       const {voice,model}=segment;
       const labelled=typeof voice==='string' && voice.trim() && typeof model==='string' && model.trim();
-      let gain=Math.min(rmsTarget/Math.sqrt(squares/(samples*channels.length)),4);
+      let gain=Math.min(rmsTarget/Math.sqrt(mean),4);
       if (labelled && voice===previousVoice && model===previousModel)
         gain=Math.min(previousGain*1.35,Math.max(previousGain*0.75,gain));
-      // Never trade headroom for continuity, even when it breaks the relative gain bound.
-      gain=Math.min(gain,peakLimit/peak);
-      const lead=Math.min(first,Math.round(buffer.sampleRate*0.015));
-      const trail=Math.min(buffer.length-1-last,Math.round(buffer.sampleRate*0.025));
+      if (output===undefined) output=createOutput(context,destination);
+      const playbackGain=output ? gain : Math.min(gain*volume/100,peakLimit/peak);
+      const lead=Math.min(first,Math.round(buffer.sampleRate*0.025));
+      const trail=Math.min(buffer.length-1-last,Math.round(buffer.sampleRate*0.04));
       first-=lead;last+=trail;
-      const source=context.createBufferSource(), volume=context.createGain();
+      const source=context.createBufferSource(), envelope=context.createGain();
       source.buffer=buffer;source.playbackRate.value=segment.speed;
-      source.connect(volume).connect(destination);
+      source.connect(envelope).connect(output?.input || destination);
       const start=Math.max(context.currentTime+0.015,next+(pause[segment.boundary] || 0));
       const seconds=(last-first+1)/buffer.sampleRate, duration=seconds/segment.speed;
       const sampleTime=1/(buffer.sampleRate*segment.speed);
-      const fadeIn=Math.min(0.012,lead*sampleTime+0.003,duration/2);
-      const fadeOut=Math.min(0.012,trail*sampleTime+0.003,duration/2);
-      volume.gain.setValueAtTime(0,start);volume.gain.linearRampToValueAtTime(gain,start+fadeIn);
-      volume.gain.setValueAtTime(gain,start+duration-fadeOut);volume.gain.linearRampToValueAtTime(0,start+duration);
+      const fadeIn=Math.min(0.008,lead*sampleTime+0.003,duration/2);
+      const fadeOut=Math.min(0.01,trail*sampleTime+0.003,duration/2);
+      envelope.gain.setValueAtTime(0,start);envelope.gain.linearRampToValueAtTime(playbackGain,start+fadeIn);
+      envelope.gain.setValueAtTime(playbackGain,start+duration-fadeOut);envelope.gain.linearRampToValueAtTime(0,start+duration);
       next=start+duration;
       let settle;
       const entry={source,done:new Promise(resolve=>{settle=resolve;}),finish(){
         if (!active.delete(entry)) return;
-        source.onended=null;source.disconnect();volume.disconnect();settle();
+        source.onended=null;source.disconnect();envelope.disconnect();settle();
       }};
       active.add(entry);source.onended=entry.finish;tail=entry.done;
       source.start(start,first/buffer.sampleRate,seconds);
       previousVoice=labelled ? voice : undefined;
       previousModel=labelled ? model : undefined;
-      previousGain=gain;
+      previousGain=output ? gain : playbackGain/(volume/100);
     }
     function stop() {
       if (closed) return;
@@ -86,9 +147,14 @@
         try {entry.source.stop();} catch { /* Already ended. */ }
         entry.finish();
       }
+      output?.disconnect();
       if (!audioContext) context.close().catch(()=>{});
     }
-    return {append,finish:()=>tail,stop};
+    return {append,finish:async()=>{
+      await tail;
+      // The compressor delays the final samples by a few milliseconds.
+      if (output && !closed) await new Promise(resolve=>setTimeout(resolve,10));
+    },stop};
   }
-  window.VJVoiceStitcher=Object.freeze({create});
+  window.VJVoiceStitcher=Object.freeze({create,createOutput});
 })();
