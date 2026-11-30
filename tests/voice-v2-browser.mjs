@@ -40,10 +40,10 @@ AudioContext.prototype.createBufferSource = function () {
     const [when,offset,duration]=scheduled || [];
     const rate=source.playbackRate.value, length=source.buffer.duration;
     const samples=source.buffer.getChannelData(0), sampleRate=source.buffer.sampleRate;
-    const audible=value=>Math.abs(value)>=10**(-42/20);
+    const audible=value=>Math.abs(value)>=10**(-48/20);
     const first=samples.findIndex(audible), last=samples.findLastIndex(audible);
-    const expectedStart=Math.max(0,first/sampleRate-0.015);
-    const expectedEnd=Math.min(length,(last+1)/sampleRate+0.025);
+    const expectedStart=Math.max(0,first/sampleRate-0.025);
+    const expectedEnd=Math.min(length,(last+1)/sampleRate+0.04);
     if (first<0 || ![when,offset,duration].every(Number.isFinite)
       || Math.abs(offset-expectedStart)>0.002 || Math.abs(offset+duration-expectedEnd)>0.002
       || this.currentTime+0.008<when+duration/rate) {
@@ -249,7 +249,7 @@ async function runLiveBrowser(debuggerUrl,origin){
   });
   const observe=async (fn,...args)=>{
     const {result,exceptionDetails}=await send('Runtime.evaluate',{
-      expression:`(${fn})(${args.map(value=>JSON.stringify(value)).join(',')})`,returnByValue:true});
+      expression:`(${fn})(${args.map(value=>JSON.stringify(value)).join(',')})`,returnByValue:true,awaitPromise:true});
     if(exceptionDetails)throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
     return result.value;
   };
@@ -267,7 +267,7 @@ async function runLiveBrowser(debuggerUrl,origin){
   };
   const visible=selector=>observe(s=>document.querySelector(s)?.checkVisibility(),selector);
   const press=async (key,{shift=false}={})=>{
-    const keys={Tab:9,Enter:13,Escape:27,Home:36,ArrowLeft:37,ArrowUp:38,ArrowRight:39,ArrowDown:40,' ':32};
+    const keys={Tab:9,Enter:13,Escape:27,End:35,Home:36,ArrowLeft:37,ArrowUp:38,ArrowRight:39,ArrowDown:40,' ':32};
     const text=key==='Enter'?'\r':key===' '?' ':undefined;
     const params={key,code:key===' '?'Space':key,windowsVirtualKeyCode:keys[key],modifiers:shift?8:0};
     await send('Input.dispatchKeyEvent',{...params,type:text?'keyDown':'rawKeyDown',text});
@@ -336,6 +336,22 @@ async function runLiveBrowser(debuggerUrl,origin){
     assert.deepEqual(await observe(()=>Array.from(document.querySelectorAll('link[rel="stylesheet"]'))
       .filter(link=>new URL(link.href).origin===location.origin && !link.sheet).map(link=>link.href)),[],
       'A local stylesheet from the original app shell did not load');
+    await tabTo('#voice-v2-volume');
+    await press('End');
+    assert.deepEqual(await observe(()=>['#voice-v2-volume-value','#live-volume-value'].map(selector=>document.querySelector(selector).textContent)),['150%','150%']);
+    const peak=await observe(async()=>{
+      const context=new OfflineAudioContext(1,4800,24000);
+      const clip=context.createBuffer(1,4800,24000);
+      const samples=clip.getChannelData(0);
+      for(let i=0;i<samples.length;i++)samples[i]=0.18*Math.sin(i*0.1);
+      samples[2400]=1;
+      const output=VJVoiceStitcher.createOutput(context),source=context.createBufferSource();
+      source.buffer=clip;source.connect(output.input);source.start();
+      const rendered=await context.startRendering();
+      output.disconnect();
+      return Math.max(...rendered.getChannelData(0).map(Math.abs));
+    });
+    assert.ok(peak>0.18 && peak<=0.981,`Unexpected Web Audio peak at 150%: ${peak}`);
     await observe(observeLiveMedia);
     await click('#voice-v2-default-tab');
     assert.ok(await visible('#speech-test'));
@@ -478,6 +494,7 @@ async function runLiveBrowser(debuggerUrl,origin){
     await press('Enter');
     assert.ok(await observe(()=>window.voiceSmoke.keyboardClicks.includes('live-start')),'Playback Start did not receive a trusted keyboard click');
     await until('opening playback',async()=>await playing()===2 && await turn()==='you');
+    assert.equal(await observe(()=>window.voiceSmoke.micRequests),0,'PTT must not activate the mic during the opening');
     assert.deepEqual(await observe(()=>{
       const {output,resumes}=window.voiceSmoke,[a,b]=output;
       return [output.map(item=>item.frequency),output.every(item=>item.context===a.context),b.when>=a.until,resumes.get(a.context)];
@@ -524,12 +541,14 @@ async function runLiveBrowser(debuggerUrl,origin){
     }));
     assert.ok(await observe(()=>{const item=window.voiceSmoke.output[4];return item.context.currentTime<item.until;}),'Hint ended before the interruption');
     await press(' ');
-    assert.equal(await talkPressed(),'true');
+    await until('PTT recording starts after microphone permission',async()=>await talkPressed()==='true');
     assert.ok(await observe(()=>window.voiceSmoke.output[4].stopped && window.voiceSmoke.output[4].context.state==='running'),
       'Barge-in did not stop playback and preserve the running context');
     await pause(520);
     await press(' ');
     await until('transcribed reply',async()=>await playing()===6 && await turn()==='you');
+    assert.ok(await observe(()=>window.voiceSmoke.microphone.getTracks().every(track=>track.readyState==='ended')),
+      'PTT left the physical microphone active during teacher playback');
     assert.ok(await observe(()=>{
       const {output,keyboardClicks}=window.voiceSmoke;
       return output[5].frequency===770 && output[5].context===output[0].context &&
@@ -543,8 +562,9 @@ async function runLiveBrowser(debuggerUrl,origin){
       [400,440],'The browser must play both single-voice summary batches in order');
     await tabTo('#live-mute',{shift:true});
     await press('Enter');
-    assert.ok(await observe(()=>window.voiceSmoke.microphone.getAudioTracks().every(track=>!track.enabled) &&
-      document.querySelector('#live-talk').disabled),'Mute did not disable capture and push-to-talk');
+    assert.ok(await observe(()=>window.voiceSmoke.microphone.getAudioTracks().every(track=>track.readyState==='ended') &&
+      document.querySelector('#live-talk').disabled && document.querySelector('#live-mute').getAttribute('aria-pressed')==='true'),
+      'Mute must disable push-to-talk without reopening the microphone.');
     await tabTo('#live-turn-mode');
     assert.equal(await observe(()=>document.querySelector('#live-turn-mode').value),'ptt');
     await press('ArrowUp');
@@ -570,18 +590,25 @@ async function runLiveBrowser(debuggerUrl,origin){
     await width(1440);
     await click('#tab-btn-curriculum');
     await click('#level-cards [data-level="N5"]');
-    await click('#study-plan .plan-unit[open] .plan-talk');
-    await until('lesson-scoped Classroom',()=>visible('#chat-lesson-context'));
-    await click('#btn-voice-input');
-    await click('#live-start');
-    await until('held STT capability request',()=>liveRequests.filter(([,action])=>action==='capabilities').length===2);
+    await click('#study-plan .plan-unit[open] .plan-step:not(.plan-talk)');
+    await until('a single lesson tutor',()=>observe(()=>document.body.dataset.page==='lesson' &&
+      Array.from(document.querySelectorAll('#lesson-reference .study-teacher')).filter(node=>node.checkVisibility()).length===1));
+    await click('#btn-topbar-summon');
+    assert.ok(!await visible('#sensei-floating-popover'),'The lesson shortcut should use the existing dock');
+    const lessonHash=await observe(()=>location.hash);
+    const textPosts=chatPosts;
+    await click('#lesson-reference .study-teacher button[data-lesson-live]');
+    await until('held lesson STT capability request',()=>liveRequests.filter(([,action])=>action==='capabilities').length===2);
+    assert.ok(await visible('#classroom-voice') && await visible('#live-lesson-context') && !await visible('#classroom-text'));
+    assert.match(await observe(()=>document.querySelector('#live-lesson-title').textContent),/^N5 · /);
+    assert.equal(chatPosts,textPosts,'Direct lesson Live did not post a text message');
     assert.equal(await observe(()=>window.voiceSmoke.micRequests),1,
       'A pending STT compatibility check must not request a second microphone stream');
-    const general='#chat-lesson-context > button:nth-of-type(2)';
-    assert.equal(await observe(s=>document.querySelector(s).textContent,general),'Trò chuyện chung');
-    await click(general);
-    await until('lesson change cancelled setup',()=>observe(()=>window.voiceSmoke.microphone.getTracks().every(track=>track.readyState==='ended') &&
-      !document.querySelector('#live-start').disabled && /đã thay đổi/.test(document.querySelector('#live-status').textContent)));
+    await click('#live-lesson-back');
+    await until('return to the same lesson after cancelling setup',()=>observe(hash=>location.hash===hash &&
+      document.querySelector('#panel-lesson').checkVisibility() &&
+      window.voiceSmoke.microphone.getTracks().every(track=>track.readyState==='ended') &&
+      !document.querySelector('#live-start').disabled,lessonHash));
     assert.equal(await observe(()=>window.voiceSmoke.micRequests),1,'Cancelled preflight must not start a microphone stream');
     assert.deepEqual(consoleErrors,[],'Unexpected JavaScript errors in the Classroom app shell');
     const sttNavigation=await send('Page.navigate',{url:origin+'/browser-stt'});
@@ -630,6 +657,7 @@ const profile = await mkdtemp(join(tmpdir(),'vjbot-voice-browser-'));
 const {promise: completed, resolve: result} = Promise.withResolvers();
 const requests = [], pages = [];
 const liveRequests = [], liveBatches = [];
+let chatPosts=0;
 let releaseOpener, releaseFirstBatch;
 const replyFrames = segments => [
   ...segments.map(([lang,text,boundary],index)=>['segment',{index,lang,text,boundary:boundary ?? (index?'sentence':'start')}]),
@@ -661,6 +689,9 @@ const server = createServer(async (req,res)=>{
       'Content-Security-Policy':"default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'"}).end(appHtml);
   }
   if (scripts.has(req.url)) return res.writeHead(200,{'Content-Type':'application/javascript'}).end(scripts.get(req.url));
+  if(req.url==='/api/chat' && req.method==='POST'){
+    chatPosts++;return res.writeHead(500).end();
+  }
   if (req.method==='GET') {
     const {pathname,searchParams}=new URL(req.url,'http://127.0.0.1');
     const payload=pathname==='/api/history'

@@ -30,6 +30,8 @@ const unsupportedLanguage = () => json({detail:'Chưa nhận ra tiếng Việt h
 const mismatchedLanguage = language => json({detail:`Lời nói không khớp với ngôn ngữ đã chọn. Em nói lại bằng ${language==='vi'?'tiếng Việt':'tiếng Nhật'} hoặc đổi ngôn ngữ nói trong Âm thanh nhé.`,code:'stt_language_mismatch'},422);
 // Reject unexpected scripts without stripping kanji, kana or Latin loanwords.
 const otherScript = /(?=\p{L})[^\p{scx=Latin}\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]/u;
+const lessonScript = /[\p{sc=Hiragana}\p{sc=Katakana}ăâđêôơưàáảãạèéẻẽẹìíỉĩịòóỏõọùúủũụỳýỷỹỵ\u1EA0-\u1EF9]/iu;
+const shortLatin = /^[A-Za-z]+(?:[ \t]+[A-Za-z]+)?[.!?…]?$/u;
 
 function audioBytes(data,mime) {
   if(typeof data!=='string' || !data.length || data.length>Math.ceil(MAX_AUDIO/3)*4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data))return null;
@@ -100,10 +102,14 @@ async function transcribe(request, {kind,baseUrl,apiKey}, file, filename, bias, 
   if (otherScript.test(text)) return unsupportedLanguage();
   if (eleven) {
     const detected=lessonLanguage(result.language_code);
-    if (!detected) return unsupportedLanguage();
-    if (language!=='auto' && detected!==language) return mismatchedLanguage(language);
     const probability=result.language_probability;
-    return json({text,language:detected,language_probability:Number.isFinite(probability) && probability>=0 && probability<=1 ? probability : null});
+    const confidence=Number.isFinite(probability) && probability>=0 && probability<=1 ? probability : null;
+    // Accept uncertain class-language text and short Latin loanwords, not an
+    // arbitrary foreign sentence that happens to use the Latin alphabet.
+    if (!detected && !(language==='auto' && confidence!==null && confidence<0.65
+      && (lessonScript.test(text.normalize('NFC')) || shortLatin.test(text)))) return unsupportedLanguage();
+    if (language!=='auto' && detected!==language) return mismatchedLanguage(language);
+    return json({text,language:detected,language_probability:confidence});
   }
   // Mistral may return null (including when language is pinned); do not invent a detection.
   const detected = kind==='mistral' && result.language!=null ? [result.language]

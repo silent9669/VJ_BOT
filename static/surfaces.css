@@ -145,20 +145,20 @@ body[data-page=settings] #lam-walker{display:none}
 #lesson-reference :is(summary,.card-audio-btn):focus-visible{outline:3px solid var(--study-accent,var(--c-38594c,#38594c));outline-offset:3px}
 @media(prefers-reduced-motion:reduce){.lesson-disclosure>summary{transition:none}}
 .study-teacher{display:grid;gap:10px;min-width:0;margin:18px 0;padding:18px;background:var(--surface-2);border:1px solid var(--line);border-left:3px solid var(--study-accent,var(--c-38594c,#38594c));border-radius:var(--r-2);text-align:left}
-.study-teacher[hidden]{display:none}
+.study-teacher[hidden],.study-teacher [hidden]{display:none}
 .flashcard-teaching{width:100%}.flashcard-reading{margin-bottom:auto;width:min(280px,100%)}
 .kaiwa-prompt-card>.lesson-disclosure{margin-top:12px}
+.study-teacher-content{display:grid;gap:14px;min-width:0;padding-top:14px;border-top:1px solid var(--line)}
 .study-teacher-title{margin:0;font-size:15px;font-weight:600;color:var(--ink)}
 .study-teacher-status{margin:0;color:var(--muted);font-size:14px;line-height:1.65;overflow-wrap:anywhere}
 .study-teacher-status:empty{display:none}
-:is(.study-teacher,.study-teacher-chat) .study-teacher-button{justify-self:start;min-height:44px;max-width:100%;padding:10px 16px;border:1px solid var(--study-accent,var(--c-38594c,#38594c));border-radius:var(--r-1);background:var(--surface);color:var(--study-accent,var(--c-38594c,#38594c));font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.study-teacher .study-teacher-button,.word-teacher-button{justify-self:start;min-height:44px;max-width:100%;padding:10px 16px;border:1px solid var(--study-accent,var(--c-38594c,#38594c));border-radius:var(--r-1);background:var(--surface);color:var(--study-accent,var(--c-38594c,#38594c));font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.study-teacher .study-teacher-toggle{font-size:16px}
+.word-teacher-button{display:block;margin-top:12px}
 .study-teacher-button:hover{background:var(--surface-2)}
 .study-teacher-button:disabled{cursor:wait;opacity:.65}
 .study-teacher-button:focus-visible{outline:3px solid var(--study-accent,var(--c-38594c,#38594c));outline-offset:3px}
-.study-teacher-reply{margin:0;padding-top:12px;border-top:1px solid var(--line);color:var(--ink);font-size:15px;line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere;text-wrap:pretty}
-.study-teacher-chat{display:grid;gap:14px;width:100%;min-width:0;padding-top:16px;border-top:1px solid var(--line);text-align:left}
-.study-teacher-chat[hidden]{display:none}
-.study-teacher-chat>strong{font-size:15px;color:var(--ink)}
+.study-teacher-reply{color:var(--ink)}
 .study-teacher-messages{display:grid;gap:10px;max-height:320px;overflow-y:auto;overscroll-behavior:contain}
 .study-teacher-messages:empty{display:none}
 .study-teacher-message{display:grid;gap:4px;margin:0;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-1);font-size:15px;line-height:1.75;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -169,12 +169,11 @@ body[data-page=settings] #lam-walker{display:none}
 .study-teacher-compose label{font-size:14px;color:var(--ink)}
 .study-teacher-compose textarea{box-sizing:border-box;width:100%;min-height:84px;resize:vertical;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-1);background:var(--surface);color:var(--ink);font:inherit;font-size:16px;line-height:1.6}
 .study-teacher-compose textarea:focus-visible{outline:3px solid var(--study-accent,var(--c-38594c,#38594c));outline-offset:2px}
-.study-teacher-chat-actions{display:flex;flex-wrap:wrap;gap:8px}
-.study-teacher-chat-actions button[hidden]{display:none}
+.study-teacher-actions{display:flex;flex-wrap:wrap;gap:8px}
 @media(max-width:600px){.study-teacher{padding:14px}.study-teacher-button{width:100%;justify-self:stretch}}
 .lesson-footer{display:flex;flex-wrap:nowrap;align-items:stretch;gap:10px}
 .lesson-footer>*{min-height:48px;margin:0}
-.lesson-footer .modal-practice-btn{flex:2}.lesson-footer .stage-btn{flex:1;padding:0 16px}
+.lesson-footer .stage-btn{flex:1;padding:0 16px}
 
 /* Dialogs, popovers and overlays share one frame. */
 dialog,.sensei-floating-popover,.picker-card{border:1px solid var(--line);border-radius:var(--r-2);background:var(--surface);color:var(--ink);box-shadow:var(--elev-3,0 20px 56px rgba(41,40,35,.18))}

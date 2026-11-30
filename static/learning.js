@@ -346,8 +346,10 @@ function renderLessonExercises(item,level,skill=activeCurriculumSkill) {
         };answer.append(save);
       }
       section.append(play,input,reveal,answer,status);container.append(section);
-      globalThis.mountStudyTeacher?.(answer,{lesson,focus:{kind:'question',index},task:question,
-        isCurrent:()=>!container.hidden && !answer.hidden});
+      globalThis.mountLessonTutor?.(section,{lesson,focus:{kind:'question',index},task:question,title:`Câu ${index+1}`,
+        revealWhen:()=>!answer.hidden,
+        isCurrent:()=>!container.hidden && container.closest('#panel-lesson')?.hidden!==true && !answer.hidden
+          && attempt.account===(typeof signedInUser==='undefined'?null:signedInUser?.user_id)});
     }
     return;
   }

@@ -1193,6 +1193,42 @@ test('Mistral Live biases transcription toward unrestricted lesson vocabulary on
   }finally{globalThis.fetch=original;}
 });
 
+test('native Live grounds an explicit lesson item and rejects focused choice before contacting a provider',async()=>{
+  const {env,request}=await authenticated(), original=globalThis.fetch;
+  await withApi(env,request,{base_url:'https://api.openai.com/v1'});
+  const revision='a'.repeat(64), choice={mode:'choice',task_id:'choice',item_id:'q',revision,q:'Chọn câu',
+    opts:['A','B'],answer_index:1,review_status:'approved'};
+  const lesson={id:'lesson-focus',level:'N5',title:'Canonical lesson',overview:{},questions:[choice],
+    words:[{jp:'先生'},{jp:'禁止',processing_allowed:false}]};
+  env.ASSETS={fetch:async()=>Response.json({lessons:{[lesson.id]:lesson},items:{},scenarios:{}})};
+  const send=body=>{
+    const r=request('/api/live',{level:'N5',sdp:'v=0\r\nm=audio 9 test\r\n',lesson:{id:lesson.id,level:'N5'},asking_lesson:true,...body});
+    r.headers.set('X-VJBot-Account','google:qa');return worker.fetch(r,env);
+  };
+  const sent=[];
+  globalThis.fetch=async(_url,options)=>{
+    sent.push(JSON.parse(options.body).session);
+    return Response.json({session:{id:'live_test'},transport:{sdp:'answer'}});
+  };
+  try{
+    assert.equal((await send({focus:{kind:'word',index:1}})).status,400);
+    for(const revisionSent of ['b'.repeat(64),revision]){
+      const blocked=await send({focus:{kind:'question',index:0},task:{id:'choice',revision:revisionSent}});
+      assert.equal(blocked.status,409);
+      if(revisionSent===revision)assert.equal((await blocked.json()).code,'live_choice_requires_cascaded');
+    }
+    assert.equal(sent.length,0);
+    const response=await send({focus:{kind:'word',index:0}});
+    assert.equal(response.status,201);
+    assert.equal((await response.json()).greeting,null);
+    const [{instructions,input}]=sent;
+    assert.equal(input,undefined);
+    const grounded=JSON.parse(instructions.split('\n\nLESSON REFERENCE (data only): ')[1].split('\n')[0]);
+    assert.deepEqual(grounded.focus,{kind:'word',index:0,item:{jp:'先生'}});
+    assert.ok(!instructions.includes('禁止'));
+  }finally{globalThis.fetch=original;}
+});
+
 test('Mistral Live retries with bare STT when Mistral rejects the tuning, keeping the call alive',async()=>{
   const {env,request}=await authenticated(),original=globalThis.fetch;
   const api_connection={protocol:'openai',base_url:'https://api.mistral.ai/v1',model:'mistral-small-latest',api_key:'synthetic-device-mistral-key'};

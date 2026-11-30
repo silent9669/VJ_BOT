@@ -331,7 +331,7 @@ test('a learner without a live-capable key gets a guidance message instead of a 
 
 function setupCascaded(ui,{source='chat',selection={scope:'server',id:'chat'}}={}){
   const config={mode:'single',primary:{provider:'mistral'},live:{engine:'cascaded',stt_source:source,turn_mode:'ptt'}};
-  ui.context.VJVoiceRouting={stored:()=>config,liveConfig:config=>config.live,liveIdentity:config=>JSON.stringify(config)};
+  ui.context.VJVoiceRouting={stored:()=>config,liveConfig:config=>config.live,liveIdentity:config=>JSON.stringify(config),prepared:async()=>config};
   ui.context.VJProfiles={active:()=>selection};
   return config;
 }
@@ -384,7 +384,54 @@ test('incompatible Chat transcription suggests a concrete STT setting without mi
   }finally{ui.windowEvents.pagehide();}
 });
 
-test('valid STT capability is reused after the click resumes audio and only then opens the mic',async()=>{
+test('incompatible Chat offers explicit, provider-specific STT recovery without opening the mic',async()=>{
+  const ui=liveUI({settings:{is_admin:false},profiles:{profiles:[{id:'chat',model:'gm'}]},
+    sttCapabilities:()=>Response.json({supported:false,provider:null})});
+  const config=setupCascaded(ui);
+  ui.context.SpeechRecognition=class{};
+  ui.context.VJVoiceRouting.alternativeVoiceStt=()=> 'mistral';
+  ui.context.VJVoiceRouting.setLiveStt=(source,language)=>Object.assign(config.live,{stt_source:source,stt_language:language});
+  try{
+    await ui.element('live-start').events.click();
+    assert.equal(ui.element('live-recovery').hidden,false);
+    assert.match(ui.element('live-use-voice-stt').textContent,/Mistral/);
+    assert.equal(config.live.stt_source,'chat','failed preflight does not switch routing');
+    ui.element('live-use-browser-ja').events.click();
+    assert.deepEqual([config.live.stt_source,config.live.stt_language],['browser','ja']);
+    assert.equal(ui.element('live-recovery').hidden,true);
+    assert.equal(ui.permissions(),0);
+    assert.equal(ui.requests.length,1,'selection alone must not dispatch audio or inference');
+  }finally{ui.windowEvents.pagehide();}
+});
+
+test('direct lesson Live carries focus into the native request, then can return or discard its lesson',async()=>{
+  const ui=liveUI({reply:()=>Response.json({sdp:'answer',greeting:null})});
+  const lesson={id:'grammar:01',level:'N4'},focus={kind:'example',index:2};
+  ui.context.location.hash='#curriculum/N4/lesson/grammar/grammar:01';
+  const original=ui.context.location.hash;
+  ui.context.switchTab=tab=>{assert.equal(tab,'classroom');ui.context.location.hash='#classroom';};
+  const back=()=>{ui.context.location.hash=original;ui.windowEvents.hashchange();};
+  try{
+    await ui.context.openLiveConversation({lesson,focus,title:'Mẫu câu',returnToLesson:back,autoStart:true});
+    assert.equal(ui.context.location.hash,'#classroom');
+    assert.deepEqual(ui.requests.map(({path,body})=>[path,body]),[
+      ['/api/live',{sdp:'v=0\r\nm=audio 9 test\r\n',level:'N4',lesson,focus,asking_lesson:true}]
+    ]);
+    assert.equal(ui.channel.sent.length,0);
+    assert.equal(ui.element('live-lesson-title').textContent,'N4 · Mẫu câu');
+    ui.element('live-lesson-back').events.click();
+    assert.equal(ui.context.location.hash,original);
+    assert.equal(ui.tracks[0].stopped,true);
+    await ui.context.openLiveConversation({lesson,focus,title:'Mẫu câu'});
+    ui.element('live-lesson-general').events.click();
+    await ui.element('live-start').events.click();
+    assert.equal(ui.element('live-lesson-context').hidden,true);
+    assert.equal(ui.requests.at(-1).body.lesson,null);
+    assert.equal(ui.requests.at(-1).body.focus,undefined);
+  }finally{ui.windowEvents.pagehide();}
+});
+
+test('PTT preflight resumes audio and checks STT without holding the mic for the opening',async()=>{
   const setup=[];
   const ui=liveUI({settings:{is_admin:false},profiles:{profiles:[{id:'chat',model:'m'}]},
     sttCapabilities:()=>{setup.push('stt');return Response.json({supported:true,provider:'openai'});},
@@ -395,7 +442,7 @@ test('valid STT capability is reused after the click resumes audio and only then
   setupCascaded(ui);
   try{
     await ui.element('live-start').events.click();
-    assert.deepEqual(setup,['resume','stt','mic']);
+    assert.deepEqual(setup,['resume','stt']);
     assert.deepEqual(ui.requests.map(({path})=>path),['/api/stt','/api/live/turn']);
   }finally{ui.windowEvents.pagehide();}
 });
@@ -433,18 +480,23 @@ test('unpinned canonical choice guidance does not require a remote Chat connecti
   ui.context.teacherContext=()=>({lesson:{id:'grammar:1',level:'N5'},focus:{kind:'question',index:0},task:{mode:'choice'}});
   ui.context.taskRevisionSource=()=> 'task-stable';
   ui.context.taskReference=async()=>({id:'task'});
+  const attempt={id:'canonical-choice-attempt'}, events=[];
+  ui.context.focusedTaskAttempt=(lesson,focus,view,task)=>{assert.equal(task.mode,'choice');return attempt;};
+  ui.context.recordTaskEvent=async(value,event,extra)=>{assert.equal(value,attempt);events.push([event,extra.help]);};
   try{
     await ui.element('live-start').events.click();
-    assert.equal(ui.permissions(),1);
+    assert.equal(ui.permissions(),0,'browser recognition opens its own mic only on push-to-talk');
     assert.deepEqual(ui.requests.map(({path})=>path),['/api/live/turn']);
     assert.equal(ui.requests[0].body.focus.kind,'question');
+    assert.deepEqual(events,[['assist','chat']]);
   }finally{ui.windowEvents.pagehide();}
 });
 
 test('cancelling microphone permission releases a late microphone without creating a call',async()=>{
-  let release;
-  const ui=liveUI({microphone:()=>new Promise(resolve=>{release=resolve;})});
-  const start=ui.element('live-start').events.click();ui.element('live-end').events.click();release(ui.stream);await start;
+  const entered=Promise.withResolvers(),permission=Promise.withResolvers();
+  const ui=liveUI({microphone:()=>{entered.resolve();return permission.promise;}});
+  const start=ui.element('live-start').events.click();await entered.promise;
+  ui.element('live-end').events.click();permission.resolve(ui.stream);await start;
   assert.equal(ui.tracks[0].stopped,true);assert.equal(ui.requests.length,0);assert.equal(ui.element('live-start').disabled,false);
 });
 

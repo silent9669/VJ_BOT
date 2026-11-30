@@ -23,13 +23,12 @@ const descendants=node=>node.children.flatMap(child=>[child,...descendants(child
 const byClass=(node,name)=>descendants(node).find(child=>child.className?.split(' ').includes(name));
 const byText=(node,text)=>descendants(node).find(child=>child.tagName==='button' && child.textContent===text);
 function panelControls(panel){
-  const chat=byClass(panel,'study-teacher-chat'),form=byClass(chat,'study-teacher-compose');
-  const actions=byClass(form,'study-teacher-chat-actions');
-  return {panel,button:panel.children.find(child=>child.tagName==='button' && child.className==='study-teacher-button'),compare:byText(panel,'Xem bản gốc'),
-    status:panel.children.find(child=>child.attributes.role==='status'),reply:byClass(panel,'study-teacher-reply'),chat,
+  const chat=byClass(panel,'study-teacher-content'),form=byClass(chat,'study-teacher-compose');
+  const status=byClass(panel,'study-teacher-status');
+  return {panel,toggle:byClass(panel,'study-teacher-toggle'),button:byClass(panel,'study-teacher-teach'),
+    compare:byClass(panel,'study-teacher-compare'),status,chat,get reply(){return byClass(panel,'study-teacher-reply');},
     log:byClass(chat,'study-teacher-messages'),form,input:descendants(form).find(child=>child.tagName==='textarea'),
-    send:byText(actions,'Gửi thầy'),close:byText(actions,'Để em thử lại'),retry:byText(actions,'Gửi lại cho thầy'),edit:byText(actions,'Hỏi câu khác'),
-    chatStatus:chat.children.find(child=>child.attributes.role==='status')};
+    send:byText(form,'Gửi thầy'),retry:byText(form,'Gửi lại cho thầy'),edit:byText(form,'Hỏi câu khác'),chatStatus:status};
 }
 function page(api,view='checks',{progress,mount=true}={}){
   const body=new Node('body');body.root=true;
@@ -56,20 +55,22 @@ function page(api,view='checks',{progress,mount=true}={}){
     target:'手伝って',opts:options.map(option=>option.label.textContent),answer_index:1
   }))};
   const task=c.lessonQuestions(item,lesson.level,'grammar')[focus.index];let current=true;
-  const cleanup=mount?c.mountStudyTeacher(host,{lesson,focus,view,task,
-    targets:[c.studyTarget('question:option:0',label,task.opts[0])],isCurrent:()=>current}):()=>{};
+  const dock=mount?c.mountLessonTutor(host,{lesson,focus,view,task,
+    targets:[c.studyTarget('question:option:0',label,task.opts[0])],isCurrent:()=>current}):null;
   const controls=mount?panelControls(byClass(host,'study-teacher')):{};
-  return {c,host,label,options,lesson,focus,item,task,progressCalls,...controls,cleanup,mutate:()=>mutation(),changeItem:()=>{current=false;mutation();},
-    fire:event=>(listeners.get(event)||[]).forEach(fn=>fn({}))};
+  dock?.open();
+  return Object.assign(controls,{c,host,label,options,lesson,focus,item,task,progressCalls,cleanup:()=>dock?.cleanup(),
+    mutate:()=>mutation(),changeItem:()=>{current=false;mutation();},fire:event=>(listeners.get(event)||[]).forEach(fn=>fn({}))});
 }
 const result=(body,change={})=>({action:'teach',lesson:body.lesson,focus:body.focus,view:body.view,task:body.task,reply:'Quan sát vai trò của người nhận. Em sẽ dùng cách nói nào?',
   fields:[{key:'question:option:0',source:'someone helps me',text:'ai đó giúp tôi'}],...change});
 const chatResult=(body,reply)=>({reply,task:body.task});
 const deferred=()=>{let resolve;const promise=new Promise(r=>{resolve=r;});return {promise,resolve};};
 
-test('explicit teaching changes only presentation; asking again opens inline chat without regenerating the lesson',async()=>{
+test('opening the tutor shows the composer immediately; explicit teaching changes only presentation and adds a reply',async()=>{
   const calls=[];const b=page(async(path,options)=>{calls.push({path,body:JSON.parse(options.body)});return Response.json(result(JSON.parse(options.body)));});
-  b.mutate();assert.equal(calls.length,0);await b.button.onclick();assert.equal(calls.length,1);
+  b.mutate();assert.equal(calls.length,0);assert.equal(b.chat.hidden,false);assert.equal(b.input.focused,true);
+  await b.button.onclick();assert.equal(calls.length,1);
   assert.equal(calls[0].path,'/api/practice/coach');
   const task=JSON.parse(JSON.stringify(await b.c.taskReference(b.task)));
   assert.deepEqual(calls[0].body,{lesson:b.lesson,focus:b.focus,view:'checks',action:'teach',task});
@@ -77,9 +78,10 @@ test('explicit teaching changes only presentation; asking again opens inline cha
   assert.equal(b.progressCalls.length,1);assert.deepEqual(b.progressCalls[0],{
     lesson:b.lesson,view:'checks',question_index:2,task,attempt_id:b.progressCalls[0].attempt_id,event:'assist',help:'translation'
   });assert.ok(b.progressCalls[0].attempt_id);
-  assert.equal(b.label.textContent,'ai đó giúp tôi');assert.equal(b.reply.hidden,false);
-  await b.button.onclick();assert.equal(b.chat.hidden,false);assert.equal(b.input.focused,true);
-  assert.equal(b.button.attributes['aria-expanded'],'true');assert.equal(calls.length,1);assert.equal(b.label.textContent,'ai đó giúp tôi');
+  assert.equal(b.label.textContent,'ai đó giúp tôi');assert.match(b.reply.textContent,/Quan sát vai trò/);
+  assert.equal(byText(b.log,'Nghe thầy đọc').tagName,'button');
+  await b.button.onclick();assert.equal(b.input.focused,true);
+  assert.equal(b.toggle.attributes['aria-expanded'],'true');assert.equal(calls.length,1);assert.equal(b.label.textContent,'ai đó giúp tôi');
   b.cleanup();assert.equal(b.label.textContent,'someone helps me');
 });
 
@@ -88,7 +90,7 @@ test('source mismatch, extra duplicate field and wrong canonical reference leave
     {lesson:{id:'wrong',level:'N4'}},{focus:{kind:'question',index:3}},
     {fields:[{key:'question:option:0',source:'someone helps me',text:'a'},{key:'question:option:0',source:'someone helps me',text:'b'}]}]){
     let calls=0;const b=page(async(_path,options)=>{calls++;return Response.json(result(JSON.parse(options.body),change));});
-    await b.button.onclick();assert.equal(b.label.textContent,'someone helps me');assert.equal(b.reply.hidden,true);assert.equal(b.button.disabled,false);assert.equal(calls,1);
+    await b.button.onclick();assert.equal(b.label.textContent,'someone helps me');assert.equal(b.reply,undefined);assert.equal(b.button.disabled,false);assert.equal(calls,1);
   }
 });
 
@@ -101,9 +103,9 @@ for(const transition of ['owner','connection','route','item'])test(`${transition
   if(transition==='route')b.c.location.hash='#other';
   if(transition==='item')b.changeItem();else b.mutate();
   assert.equal(signal.aborted,true);pending.resolve(Response.json(result(body)));await sending;
-  assert.equal(b.label.textContent,'someone helps me');assert.equal(b.reply.hidden,true);assert.equal(b.button.disabled,false);
+  assert.equal(b.label.textContent,'someone helps me');assert.equal(b.reply,undefined);assert.equal(b.button.disabled,false);
   const completed=page(async(_path,options)=>Response.json(result(JSON.parse(options.body))));
-  await completed.button.onclick();completed.changeItem();assert.equal(completed.reply.hidden,true);assert.equal(completed.label.textContent,'someone helps me');
+  await completed.button.onclick();completed.changeItem();assert.equal(completed.reply,undefined);assert.equal(completed.label.textContent,'someone helps me');
 });
 
 test('model output is text, never HTML; provider failure is visible without automatic retries',async()=>{
@@ -128,8 +130,8 @@ test('inline questions use canonical focus and isolated multi-turn scope; prose 
   assert.deepEqual(calls[1].body.task,calls[0].body.task);
   assert.deepEqual(b.progressCalls.map(call=>call.help),['translation','chat']);
   assert.equal(b.progressCalls[0].attempt_id,b.progressCalls[1].attempt_id);
-  assert.equal(b.log.children[1].children[1].textContent,'<b>Em thử đổi người nhận nhé.</b>');
-  assert.equal(b.log.children[1].children[1].children.length,0);assert.equal(b.input.value,'');assert.equal(b.label.textContent,'ai đó giúp tôi');
+  assert.equal(b.log.children.at(-1).children[1].textContent,'<b>Em thử đổi người nhận nhé.</b>');
+  assert.equal(b.log.children.at(-1).children[1].children.length,0);assert.equal(b.input.value,'');assert.equal(b.label.textContent,'ai đó giúp tôi');
   b.input.value='Còn người nói thì sao thầy?';await submit(b);
   assert.equal(calls[1].body.screen.route,calls[2].body.screen.route);assert.notEqual(calls[1].body.request_id,calls[2].body.request_id);
   const other=page(async(_path,options)=>Response.json(result(JSON.parse(options.body))));
@@ -142,12 +144,12 @@ test('failed follow-up retains the question and retries the identical request on
     if(path!=='/api/chat')return Response.json(result(JSON.parse(options.body)));
     sent.push(options.body);return failed?Response.json({detail:'Mất kết nối.'},{status:503}):Response.json(chatResult(JSON.parse(options.body),'Em nhìn người nhận nhé.'));
   });
-  await b.button.onclick();await b.button.onclick();b.input.value='Em chưa hiểu.';await submit(b);
+  b.input.value='Em chưa hiểu.';await submit(b);
   assert.equal(b.input.value,'Em chưa hiểu.');assert.equal(b.log.children.length,0);assert.match(b.chatStatus.textContent,/Mất kết nối/);
   assert.equal(b.retry.hidden,false);assert.equal(b.send.disabled,true);assert.equal(sent.length,1);
   failed=false;await b.retry.onclick();assert.equal(sent.length,2);assert.equal(sent[0],sent[1]);
   assert.equal(b.log.children.length,2);assert.equal(b.send.disabled,false);assert.equal(b.retry.hidden,true);
-  assert.deepEqual(b.progressCalls.map(call=>call.help),['translation','chat'],'an identical provider retry does not open another help event');
+  assert.deepEqual(b.progressCalls.map(call=>call.help),['chat'],'an identical provider retry does not open another help event');
 });
 
 for(const transition of ['owner','connection','route','item'])test(`follow-up discards stale ${transition} responses and clears private drafts`,async()=>{
@@ -173,11 +175,11 @@ test('closing chat with Escape aborts it and restores focus without another infe
     if(path!=='/api/chat')return Response.json(result(JSON.parse(options.body)));
     body=JSON.parse(options.body);calls++;signal=options.signal;started.resolve();return pending.promise;
   });
-  await b.button.onclick();await b.button.onclick();b.input.value='Tại sao ạ?';const sending=submit(b);await started.promise;
+  await b.button.onclick();b.input.value='Tại sao ạ?';const sending=submit(b);await started.promise;
   b.chat.onkeydown({key:'Escape',preventDefault(){},stopPropagation(){}});
-  assert.equal(signal.aborted,true);assert.equal(b.chat.hidden,true);assert.equal(b.button.focused,true);
+  assert.equal(signal.aborted,true);assert.equal(b.chat.hidden,true);assert.equal(b.toggle.focused,true);
   pending.resolve(Response.json(chatResult(body,'LATE')));await sending;
-  assert.equal(b.log.children.length,0);assert.equal(b.label.textContent,'ai đó giúp tôi');assert.equal(calls,1);
+  assert.equal(b.log.children.length,0);assert.equal(b.label.textContent,'someone helps me');assert.equal(calls,1);
 });
 
 test('original and generated comparison preserves duplicate source choices, option values and the canonical answer index',async()=>{
@@ -209,7 +211,7 @@ test('question teaching waits for a successful server assistance record before c
     started.resolve();return pending.promise;
   }});
   const teaching=b.button.onclick();await started.promise;
-  assert.equal(calls.length,0);assert.equal(b.label.textContent,'someone helps me');assert.equal(b.reply.hidden,true);
+  assert.equal(calls.length,0);assert.equal(b.label.textContent,'someone helps me');assert.equal(b.reply,undefined);
   pending.resolve(Response.json({detail:'Chưa lưu được hỗ trợ.'},{status:503}));await teaching;
   assert.equal(calls.length,0);assert.match(b.status.textContent,/Chưa lưu được hỗ trợ/);assert.equal(b.button.disabled,false);
   allow=true;await b.button.onclick();
@@ -229,14 +231,14 @@ test('follow-up cannot contact the provider until its assistance record succeeds
     if(body.help==='translation' || allow)return Response.json({recorded:true});
     assert.equal(body.help,'chat');started.resolve();return pending.promise;
   }});
-  await b.button.onclick();await b.button.onclick();b.input.value='Em chưa hiểu người nhận.';
+  b.input.value='Em chưa hiểu người nhận.';
   const sending=submit(b);await started.promise;assert.equal(chats.length,0);
   pending.resolve(Response.json({detail:'Chưa lưu được hỗ trợ hỏi bài.'},{status:503}));await sending;
   assert.equal(chats.length,0);assert.equal(b.log.children.length,0);assert.equal(b.input.value,'Em chưa hiểu người nhận.');
   assert.match(b.chatStatus.textContent,/Chưa lưu được hỗ trợ hỏi bài/);assert.equal(b.retry.hidden,false);
   allow=true;await b.retry.onclick();
   assert.equal(chats.length,1);assert.equal(chats[0].message,'Em chưa hiểu người nhận.');
-  assert.deepEqual(b.progressCalls.map(call=>call.help),['translation','chat','chat']);
+  assert.deepEqual(b.progressCalls.map(call=>call.help),['chat','chat']);
   assert.ok(b.progressCalls.every(call=>call.attempt_id===b.progressCalls[0].attempt_id));
   assert.deepEqual(chats[0].task,b.progressCalls.at(-1).task);
   assert.equal(b.log.children.length,2);assert.equal(b.input.value,'');
@@ -249,7 +251,7 @@ test('teaching ignores a response for a different task revision without changing
     return Response.json(result(body,{task:{...body.task,revision:'0'.repeat(64)}}));
   });
   await b.button.onclick();
-  assert.equal(b.label.textContent,'someone helps me');assert.equal(b.reply.hidden,true);assert.equal(b.compare.hidden,true);
+  assert.equal(b.label.textContent,'someone helps me');assert.equal(b.reply,undefined);assert.equal(b.compare.hidden,true);
   assert.equal(b.status.attributes.role,'status');assert.notEqual(b.status.textContent.trim(),'');
   assert.equal(b.button.disabled,false);assert.equal(b.button.attributes['aria-busy'],'false');
   assert.equal(calls.length,1);assert.equal(b.progressCalls.length,1);
@@ -264,14 +266,14 @@ test('follow-up ignores a different task revision and retains the draft for an e
     sent.push(options.body);return Response.json({...chatResult(body,'Em nhìn người nhận nhé.'),
       ...(wrong?{task:{...body.task,revision:'0'.repeat(64)}}:{})});
   });
-  await b.button.onclick();await b.button.onclick();b.input.value='Người nhận là ai?';await submit(b);
+  b.input.value='Người nhận là ai?';await submit(b);
   assert.equal(b.log.children.length,0);assert.equal(b.input.value,'Người nhận là ai?');
   assert.equal(b.chatStatus.attributes.role,'status');assert.notEqual(b.chatStatus.textContent.trim(),'');
   assert.equal(b.retry.hidden,false);assert.equal(b.send.disabled,true);assert.equal(b.input.readOnly,true);
   assert.equal(sent.length,1,'a rejected response never triggers an automatic provider retry');
   wrong=false;await b.retry.onclick();
   assert.equal(sent.length,2);assert.equal(sent[0],sent[1]);assert.equal(b.log.children.length,2);
-  assert.deepEqual(b.progressCalls.map(call=>call.help),['translation','chat']);
+  assert.deepEqual(b.progressCalls.map(call=>call.help),['chat']);
 });
 
 test('mountQuizTeaching preserves instruction, passage and marked target before the learner requests AI',()=>{
@@ -308,14 +310,14 @@ test('an exam teaching panel keeps the exam view when asking again and retrying 
   },'exam');
   await b.button.onclick();await b.button.onclick();
   b.input.value='Lựa chọn thứ hai có nghĩa gì?';await submit(b);
-  assert.equal(b.retry.hidden,false);assert.equal(b.log.children.length,0);
+  assert.equal(b.retry.hidden,false);assert.equal(b.log.children.length,1);
   fail=false;await b.retry.onclick();
   assert.equal(sent.length,2);assert.equal(sent[0],sent[1]);
   assert.equal(JSON.parse(sent[1]).view,'exam');
   assert.deepEqual(JSON.parse(sent[1]).focus,b.focus);
   assert.deepEqual(JSON.parse(sent[1]).task,JSON.parse(JSON.stringify(await b.c.taskReference(b.task))));
   assert.ok(b.progressCalls.every(call=>call.view==='exam' && call.question_index===b.focus.index));
-  assert.equal(b.log.children[1].children[1].textContent,'Em hãy đối chiếu các lựa chọn trên đề nhé.');
+  assert.equal(b.log.children.at(-1).children[1].textContent,'Em hãy đối chiếu các lựa chọn trên đề nhé.');
   assert.equal(b.label.textContent,'ai đó giúp tôi');
 });
 
@@ -328,13 +330,14 @@ test('administrator teaching and follow-up do not depend on private connection s
   b.c.signedInUser.is_admin=true;
   const blocked=()=>{throw new Error('Personal preferences are unavailable');};
   b.c.VJProfiles.active=blocked;b.c.usesAntigravityOAuth=blocked;b.c.antigravityConnectionId=blocked;
+  b.mutate();b.toggle.onclick();
   await b.button.onclick();
   assert.equal(b.label.textContent,'ai đó giúp tôi');
   await b.button.onclick();b.input.value='Thầy cho em một ví dụ nhé.';await submit(b);
   assert.equal(calls.length,2);
-  assert.equal(b.log.children[1].children[1].textContent,'Em đối chiếu vai trò người nhận nhé.');
+  assert.equal(b.log.children.at(-1).children[1].textContent,'Em đối chiếu vai trò người nhận nhé.');
   b.c.signedInUser.is_admin=false;b.mutate();
-  assert.equal(b.reply.hidden,true);assert.equal(b.chat.hidden,true);
+  assert.equal(b.reply,undefined);assert.equal(b.chat.hidden,true);
   assert.equal(b.label.textContent,'someone helps me');
 });
 
@@ -388,8 +391,9 @@ test('practical vocabulary and production reference teaching replaces the displa
     reference.querySelectorAll=()=>[];
     b.c.currentLesson=item;b.c.mountLessonTeaching(b.host,item,'N5',skill);
     const panel=reference.children.find(child=>child.tagName==='aside'),controls=panelControls(panel);
+    controls.toggle.onclick();
     await controls.button.onclick();
-    assert.equal(controls.reply.hidden,false,controls.status.textContent);
+    assert.ok(controls.reply,controls.status.textContent);
     assert.equal(explanation.textContent,'Em hãy nói tên, quê quán và nghề nghiệp bằng ba câu.');
     assert.equal(b.calls.at(-1).fields.find(field=>field.key==='explanation').source,unit.goal);
     assert.equal(item.summary,unit.goal);
@@ -410,8 +414,9 @@ test('a practical speaking production prompt has a canonical teaching panel with
   b.c.mountKaiwaTeaching(scenario,prompt);
   assert.equal(card.children.length,2,'the displayed production question receives its teaching panel');
   const panel=byClass(card,'study-teacher'),controls=panelControls(panel);
+  controls.toggle.onclick();
   await controls.button.onclick();
-  assert.equal(controls.reply.hidden,false,controls.status.textContent);
+  assert.ok(controls.reply,controls.status.textContent);
   assert.equal(translation.textContent,'');
   assert.match(byClass(panel,'study-generated-fields').textContent,/Xin chào lần đầu/);
   assert.equal(b.calls.at(-1).evidence.example.jp,unit.production.question_jp);
@@ -434,23 +439,11 @@ function practiceHelpPage(api,{progress,writing=false,saved=false}={}){
   const answer=writing?{correct:null,selected:'いっしょに公園へ行きませんか。',saved}:null;
   const cleanup=b.c.mountPracticeCoach(section,b.host,b.lesson,task,b.focus.index,answer,{
     targets:[b.c.studyTarget('question:option:0',b.label,task.opts[0] || b.label.textContent)],isCurrent:()=>current});
-  const area=byClass(section,'practice-coach'),content=byClass(area,'practice-help-content');
-  area.open=true;
-  const teaching=byClass(area,'practice-teaching'),panel=byClass(teaching,'study-teacher');
-  teaching.open=true;
-  const chat=byClass(area,'study-teacher-chat'),form=byClass(chat,'study-teacher-compose');
-  const chatActions=byClass(form,'study-teacher-chat-actions');
-  return {...b,section,area,content,task,answer,teaching,panel,chat,form,
-    coachButton:content.children.find(child=>child.tagName==='button'),
-    coachStatus:content.children.find(child=>child.attributes.role==='status'),
-    coachReply:byClass(content,'practice-coach-reply'),
-    teachButton:panel.children.find(child=>child.tagName==='button' && child.className==='study-teacher-button'),
-    ask:content.children.filter(child=>child.tagName==='button').at(-1),
-    input:descendants(form).find(child=>child.tagName==='textarea'),
-    close:byText(chatActions,'Để em thử lại'),send:byText(chatActions,'Gửi thầy'),
-    log:byClass(chat,'study-teacher-messages'),
-    cleanup,changeTask:()=>{current=false;vm.runInContext('practiceCoachRefresh?.()',b.c);b.mutate();},
-    collapse:()=>{area.open=false;area.emit('toggle');b.mutate();}};
+  const area=byClass(section,'practice-coach'),controls=panelControls(area);
+  if(controls.chat.hidden)controls.toggle.onclick();
+  return Object.assign(controls,{c:b.c,progressCalls:b.progressCalls,fire:b.fire,mutate:b.mutate,label:b.label,
+    section,area,task,answer,coachButton:byClass(area,'practice-coach-action'),teachButton:controls.button,
+    cleanup,changeTask:()=>{current=false;b.mutate();},collapse:()=>controls.toggle.onclick()});
 }
 
 const coachResult=(body,change={})=>({action:body.action,item_id:body.item_id,task:body.task,
@@ -467,14 +460,16 @@ test('practice mounts one composer and serializes hint, teaching and chat operat
   });
   try{
     assert.equal(descendants(b.area).filter(node=>node.className==='study-teacher-compose').length,1);
+    assert.equal(descendants(b.area).filter(node=>node.tagName==='details').length,0);
+    assert.equal(b.chat.hidden,false);
     const hint=b.coachButton.onclick();await started.promise;
     await b.coachButton.onclick();await b.teachButton.onclick();
-    b.ask.onclick();b.input.value='Thầy giải thích đề giúp em nhé.';await submit(b);
+    b.input.value='Thầy giải thích đề giúp em nhé.';await submit(b);
     assert.equal(calls.length,1);assert.equal(b.progressCalls.length,1);
     assert.equal(b.progressCalls[0].help,'hint');assert.equal(pendingLines(b.area).length,1);
     assert.equal(b.log.children.length,0);
     pending.resolve(Response.json(coachResult(hintBody)));await hint;
-    assert.equal(b.coachReply.textContent,'Em chú ý người nhận hành động nhé.');
+    assert.equal(byClass(b.log,'practice-coach-reply').textContent,'Em chú ý người nhận hành động nhé.');
     assert.equal(pendingLines(b.area).length,0);
     await b.teachButton.onclick();assert.equal(calls.length,2);
     assert.equal(b.progressCalls.at(-1).help,'translation');
@@ -482,8 +477,8 @@ test('practice mounts one composer and serializes hint, teaching and chat operat
     await submit(b);assert.equal(calls.length,3);assert.equal(b.progressCalls.at(-1).help,'chat');
     assert.deepEqual(b.progressCalls.map(call=>call.help),['hint','translation','chat']);
     assert.ok(b.progressCalls.every(call=>call.attempt_id===b.progressCalls[0].attempt_id));
-    assert.equal(b.log.children[1].children[1].textContent,'Ở đây は nêu chủ đề.\n\n私は学生です。');
-    assert.equal(b.log.children[1].children[1].children.length,0);
+    assert.equal(b.log.children.at(-1).children[1].textContent,'Ở đây は nêu chủ đề.\n\n私は学生です。');
+    assert.equal(b.log.children.at(-1).children[1].children.length,0);
   }finally{pending.resolve(Response.json(coachResult(hintBody || {})));b.cleanup();}
 });
 
@@ -496,7 +491,7 @@ test('practice teaching holds the shared operation lock before its assistance re
   }});
   try{
     const teaching=b.teachButton.onclick();await recording.promise;
-    await b.coachButton.onclick();b.ask.onclick();b.input.value='Em hỏi thêm nhé.';await submit(b);
+    await b.coachButton.onclick();b.input.value='Em hỏi thêm nhé.';await submit(b);
     assert.equal(calls.length,0);assert.equal(b.progressCalls.length,1);assert.equal(pendingLines(b.area).length,1);
     receipt.resolve(Response.json({recorded:true}));await started.promise;
     await b.coachButton.onclick();await submit(b);
@@ -518,7 +513,7 @@ for(const transition of ['collapse','owner','task'])test(`practice ${transition}
     else b.changeTask();
     assert.equal(signal.aborted,true);
     pending.resolve(Response.json(coachResult(body,{reply:'PRIVATE LATE RESPONSE'})));await hint;
-    assert.equal(b.coachReply.hidden,true);assert.doesNotMatch(b.area.textContent,/PRIVATE LATE RESPONSE/);
+    assert.equal(byClass(b.log,'practice-coach-reply'),undefined);assert.doesNotMatch(b.area.textContent,/PRIVATE LATE RESPONSE/);
     assert.equal(b.log.children.length,0);
   }finally{pending.resolve(Response.json({}));b.cleanup();}
 });
@@ -535,10 +530,10 @@ test('saved writing starts advisory feedback once and retains the exact submitte
     assert.equal(pendingLines(b.area).length,1);
     pending.resolve(Response.json(coachResult(calls[0].body,{source_correct:null,assessment:{comparison:'unassessed'},basis:'self_report',verified:false})));
     await new Promise(resolve=>setImmediate(resolve));
-    assert.equal(b.coachReply.hidden,false);assert.equal(calls.length,1);
+    assert.ok(byClass(b.log,'practice-coach-reply'));assert.equal(calls.length,1);
     assert.deepEqual(b.progressCalls.map(call=>call.help),['chat']);
-    assert.equal(b.coachReply.textContent,'Em chú ý người nhận hành động nhé.');
-    assert.doesNotMatch(b.content.textContent,/Đối chiếu với đáp án|Nhận xét của AI, để em tham khảo/);
+    assert.equal(byClass(b.log,'practice-coach-reply').textContent,'Em chú ý người nhận hành động nhé.');
+    assert.doesNotMatch(b.chat.textContent,/Đối chiếu với đáp án|Nhận xét của AI, để em tham khảo/);
   }finally{pending.resolve(Response.json({}));b.cleanup();}
   const unsavedCalls=[],unsaved=practiceHelpPage(async(path)=>{unsavedCalls.push(path);return Response.json({});},{writing:true,saved:false});
   try{await new Promise(resolve=>setImmediate(resolve));assert.equal(unsavedCalls.length,0);assert.equal(unsaved.progressCalls.length,0);}
@@ -553,7 +548,7 @@ test('an in-flight practice follow-up prevents competing coach and translation r
     return Response.json(coachResult(body));
   });
   try{
-    b.ask.onclick();b.input.value='Em chưa rõ yêu cầu.';const chat=submit(b);await started.promise;
+    b.input.value='Em chưa rõ yêu cầu.';const chat=submit(b);await started.promise;
     await b.coachButton.onclick();await b.teachButton.onclick();await submit(b);
     assert.equal(calls.length,1);assert.equal(pendingLines(b.area).length,1);
     assert.deepEqual(b.progressCalls.map(call=>call.help),['chat']);
@@ -570,9 +565,22 @@ test('same-account task invalidation clears completed practice help and refuses 
     calls++;return Response.json(coachResult(JSON.parse(options.body)));
   });
   try{
-    await b.coachButton.onclick();assert.equal(b.coachReply.hidden,false);assert.equal(calls,1);
+    await b.coachButton.onclick();assert.ok(byClass(b.log,'practice-coach-reply'));assert.equal(calls,1);
     b.changeTask();
-    assert.equal(b.coachReply.hidden,true);assert.equal(b.coachReply.textContent,'');
+    assert.equal(b.log.children.length,0);
     await b.coachButton.onclick();assert.equal(calls,1);
   }finally{b.cleanup();}
+});
+
+test('practice Live hands off the current canonical task without recording assistance on click',()=>{
+  const b=practiceHelpPage(()=>{assert.fail('Opening Live must not contact a text provider');});
+  let handoff;
+  b.c.openLiveConversation=options=>{handoff=options;};
+  byText(b.area,'Nói trực tiếp').onclick();
+  assert.deepEqual(JSON.parse(JSON.stringify(handoff.focus)),{kind:'question',index:2});
+  assert.equal(handoff.lesson.id,'g');assert.equal(handoff.task,b.task);
+  assert.equal(handoff.view,'checks');assert.equal(handoff.title,'Câu 3');assert.equal(handoff.autoStart,true);
+  assert.equal(handoff.returnFocus,b.toggle);
+  assert.equal(b.progressCalls.length,0);
+  b.cleanup();
 });

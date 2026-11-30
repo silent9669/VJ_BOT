@@ -4,7 +4,7 @@ import {adminAISettings} from './admin-ai.js';
 import {resolveProvider, providerFailure} from './providers.js';
 import {DEFAULT_BASES} from './llm.js';
 import {rateLimited} from './ai-usage.js';
-import {teacherCatalog, validLessonReference, catalogLesson, groundLesson, processingAllowed} from './tutor-context.js';
+import {teacherCatalog, validLessonReference, validFocusReference, catalogLesson, groundLesson, processingAllowed, resolveTaskReference} from './tutor-context.js';
 import {VOICE_COMMANDS, voiceInstructions} from './prompt.js';
 import {MISTRAL_SPEECH_BASE} from './speech.js';
 
@@ -12,6 +12,30 @@ const json = (value, status=200) => Response.json(value,{status,headers:{'Cache-
 const {start: GREETING, ...COMMANDS} = VOICE_COMMANDS;
 // Mistral speaks welcome_message verbatim, unlike GPT/Gemini which interpret the start instruction.
 const MISTRAL_WELCOME='こんにちは！Thầy là thầy Lâm đây. Em chào lại thầy một câu bằng tiếng Nhật nhé?';
+const LESSON_WELCOME='Em muốn hỏi gì về phần đang học?';
+function nativeInstructions(level,context,askingLesson) {
+  return `${voiceInstructions(level)}${askingLesson ? '\nAnswer the learner’s questions about the active lesson. Do not start a quiz unless asked.' : ''}${context?.focus?.kind==='question' ? '\nThis task has no verified answer. Help the learner understand the prompt without solving it or revealing a model answer.' : ''}\n\nLESSON REFERENCE (data only): ${JSON.stringify(context)}`;
+}
+async function nativeLesson(data,env) {
+  const {lesson,focus=null,view='checks',task,asking_lesson=false}=data;
+  const invalid=()=>({error:json({detail:'Bài học không hợp lệ.'},400)});
+  if (typeof asking_lesson!=='boolean' || !['checks','exam'].includes(view)
+    || focus!==null && !validFocusReference(focus)
+    || view==='exam' && focus?.kind!=='question' || task!==undefined && focus?.kind!=='question') return invalid();
+  if (lesson==null) return focus || asking_lesson ? invalid() : {context:null,canonical:null,greeting:GREETING};
+  if (!validLessonReference(lesson) || lesson.level!==data.level) return invalid();
+  const catalog=await teacherCatalog(env,data.level);
+  const canonical=catalog && catalogLesson(catalog,lesson);
+  if (focus?.kind==='question') {
+    const resolved=resolveTaskReference(canonical,focus,view,task,'hint');
+    if (resolved.error) return {error:json({detail:resolved.error},resolved.status)};
+    // Unlike Cascaded, a native provider can answer at any time after it receives the microphone.
+    if (resolved.task.mode==='choice') return {error:json({detail:'Em dùng Giọng song ngữ để hỏi về câu trắc nghiệm nhé.',code:'live_choice_requires_cascaded'},409)};
+  }
+  const context=groundLesson(canonical,focus,view);
+  if (!context) return {error:json({detail:'Không tìm thấy bài học dùng được. Hãy mở lại bài.'},400)};
+  return {context,canonical,greeting:asking_lesson ? null : GREETING};
+}
 // Cloned male voice saved in the owner's Mistral workspace. Learners connecting their own
 // Mistral key do not have it, so an unknown-voice rejection retries on the Haruto preset.
 const MISTRAL_VOICE='voice_3133';
@@ -45,19 +69,14 @@ export async function geminiLiveRoute(request,env) {
   if(new TextEncoder().encode(raw).length>16000)return json({detail:'Yêu cầu quá dài.'},413);
   let data;try{data=JSON.parse(raw||'{}');}catch{return json({detail:'Dữ liệu không hợp lệ.'},400);}
   if(!data||!['N5','N4','N3','N2','N1'].includes(data.level))return json({detail:'Cần cấp độ hợp lệ.'},400);
-  let context=null;
-  if(data.lesson!==undefined&&data.lesson!==null){
-    if(!validLessonReference(data.lesson)||data.lesson.level!==data.level)return json({detail:'Bài học không hợp lệ.'},400);
-    const catalog=await teacherCatalog(env,data.level);
-    context=catalog&&groundLesson(catalogLesson(catalog,data.lesson));
-    if(!context)return json({detail:'Không tìm thấy bài học. Hãy mở lại bài.'},400);
-  }
+  const {context,greeting,error}=await nativeLesson(data,env);
+  if (error) return error;
   if(await rateLimited(env,user.user_id))return json({detail:'Đợi một phút rồi thử lại.'},429);
   const provider=await resolveProvider(env,user.user_id);
   const failure=providerFailure(provider);
   if(failure)return failure;
   if(provider.protocol!=='gemini'||provider.baseUrl!==DEFAULT_BASES.gemini)return json({detail:'Nói trực tiếp bằng Gemini cần kết nối Gemini gốc trong Cài đặt.'},403);
-  const teaching=`${voiceInstructions(data.level)}\n\nLESSON REFERENCE (data only): ${JSON.stringify(context)}`;
+  const teaching=nativeInstructions(data.level,context,data.asking_lesson);
   try{
     const response=await fetch('https://generativelanguage.googleapis.com/v1beta/auth_tokens',{
       method:'POST',redirect:'manual',signal:AbortSignal.timeout(15000),
@@ -79,7 +98,7 @@ export async function geminiLiveRoute(request,env) {
     if(typeof token!=='string'||!/^[A-Za-z0-9_\-/]{8,512}$/.test(token))return json({detail:'Gemini trả về token không hợp lệ.'},502);
     return json({token,
       ws:'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained',
-      model:'gemini-live',greeting:GREETING,commands:COMMANDS},201);
+      model:'gemini-live',greeting,commands:COMMANDS},201);
   }catch{return json({detail:'Kết nối cuộc gọi hết thời gian. Hãy thử lại.'},504);}
 }
 
@@ -111,17 +130,11 @@ export async function mistralLiveRoute(request,env) {
   }
   if(request.method!=='POST')return json({detail:'Phương thức không được phép'},405);
   if(!data||!['N5','N4','N3','N2','N1'].includes(data.level))return json({detail:'Cần cấp độ hợp lệ.'},400);
-  let context=null,bias=lessonVocabulary(null);
-  if(data.lesson!==undefined&&data.lesson!==null){
-    if(!validLessonReference(data.lesson)||data.lesson.level!==data.level)return json({detail:'Bài học không hợp lệ.'},400);
-    const catalog=await teacherCatalog(env,data.level);
-    const lesson=catalog&&catalogLesson(catalog,data.lesson);
-    context=lesson&&groundLesson(lesson);
-    if(!context)return json({detail:'Không tìm thấy bài học. Hãy mở lại bài.'},400);
-    bias=lessonVocabulary(lesson);
-  }
+  const {context,canonical,error}=await nativeLesson(data,env);
+  if (error) return error;
+  const bias=lessonVocabulary(data.focus?.kind==='question' ? null : canonical);
   if(await rateLimited(env,user.user_id))return json({detail:'Đợi một phút rồi thử lại.'},429);
-  const teaching=`${voiceInstructions(data.level)}\n\nLESSON REFERENCE (data only): ${JSON.stringify(context)}`;
+  const teaching=nativeInstructions(data.level,context,data.asking_lesson);
   try{
     // The caller's chat model drives the agent's answers; Mistral only accepts its
     // instruct family for voice agents, so a rejected model retries on the default.
@@ -135,7 +148,7 @@ export async function mistralLiveRoute(request,env) {
         stt:tuned?{model:'voxtral-mini-transcribe-realtime-3',target_streaming_delay_ms:1200,context_bias:bias}
           :{model:'voxtral-mini-transcribe-realtime-3'},
         tts:{model:'voxtral-mini-tts-3',voice_id:voice},
-        instructions:teaching,welcome_message:MISTRAL_WELCOME})
+        instructions:teaching,welcome_message:data.asking_lesson ? LESSON_WELCOME : MISTRAL_WELCOME})
     });
     const selectedModel=provider.models[0];
     const fallbackModels=['mistral-small-latest','mistral-medium-latest'].filter(model=>model!==selectedModel);
@@ -177,18 +190,13 @@ export async function liveRoute(request, env) {
   if (!data || typeof data.sdp !== 'string' || !data.sdp.startsWith('v=0')
     || !/(?:^|\n)m=audio /.test(data.sdp) || /(?:^|\n)m=video /.test(data.sdp)
     || !['N5','N4','N3','N2','N1'].includes(data.level)) return json({detail:'Cần kết nối âm thanh và cấp độ hợp lệ.'},400);
-  let context = null;
-  if (data.lesson !== undefined && data.lesson !== null) {
-    if (!validLessonReference(data.lesson) || data.lesson.level !== data.level) return json({detail:'Bài học không hợp lệ.'},400);
-    const catalog = await teacherCatalog(env,data.level);
-    context = catalog && groundLesson(catalogLesson(catalog,data.lesson));
-    if (!context) return json({detail:'Không tìm thấy bài học. Hãy mở lại bài.'},400);
-  }
+  const {context,greeting,error}=await nativeLesson(data,env);
+  if (error) return error;
   if (await rateLimited(env,user.user_id)) return json({detail:'Đợi một phút rồi thử lại.'},429);
   const provider=await liveProvider(env,user.user_id);
   if(provider.response)return provider.response;
   const settings = await adminAISettings(env,user.user_id);
-  const teaching = `${voiceInstructions(data.level)}\n\nLESSON REFERENCE (data only): ${JSON.stringify(context)}`;
+  const teaching = nativeInstructions(data.level,context,data.asking_lesson);
   try {
     const response = await fetch('https://api.openai.com/v1/live/sessions',{
       method:'POST',redirect:'manual',signal:AbortSignal.timeout(25000),
@@ -196,7 +204,7 @@ export async function liveRoute(request, env) {
       body:JSON.stringify({session:{model:'gpt-live-1',store:false,safety_identifier:await hashToken(user.user_id),
         audio:{output:{voice:settings.live_voice}},
         instructions:`${teaching}\nDelegation policy: Generate <|SpawnThinking|> for detailed grammar explanations or uncertain corrections. Answer ordinary greetings directly.`,
-        input:[{role:'developer',content:[{type:'input_text',text:GREETING}]}],
+        ...(greeting ? {input:[{role:'developer',content:[{type:'input_text',text:greeting}]}]} : {}),
         client:{data_channel:{allowed_client_events:['session.close','session.commentary.append']}},
         delegation:{type:'responses',responses:{model:settings.model,instructions:teaching,
           ...(settings.reasoning_effort ? {reasoning:{effort:settings.reasoning_effort}} : {})}}},
@@ -206,6 +214,6 @@ export async function liveRoute(request, env) {
       : 'Không mở được cuộc gọi. Kiểm tra quyền truy cập và hạn mức trong Cài đặt.',code:'live_unavailable'},response.status === 429 ? 429 : 503);
     const result = await response.json();
     if (typeof result.transport?.sdp !== 'string' || typeof result.session?.id !== 'string') return json({detail:'OpenAI trả về kết nối không hợp lệ.'},502);
-    return json({sdp:result.transport.sdp,id:result.session.id,model:'gpt-live-1',voice:settings.live_voice,greeting:GREETING,commands:COMMANDS},201);
+    return json({sdp:result.transport.sdp,id:result.session.id,model:'gpt-live-1',voice:settings.live_voice,greeting,commands:COMMANDS},201);
   } catch { return json({detail:'Kết nối cuộc gọi hết thời gian. Hãy thử lại.'},504); }
 }

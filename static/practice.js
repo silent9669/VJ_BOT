@@ -16,93 +16,43 @@ function createPracticeRound(questions,indices=questions.map((_,index)=>index)){
   };
 }
 
-let practiceCoachRequest = null, practiceCoachRefresh = null, practiceRunRefresh = null;
-function cancelPracticeCoach() {
-  practiceCoachRequest?.abort();
-  practiceCoachRequest = null;
-}
-function practiceCoachIdentity() {
-  try {
-    const owner = typeof signedInUser === 'undefined' ? null : signedInUser?.user_id;
-    if (typeof signedInUser !== 'undefined' && signedInUser?.is_admin === true) return JSON.stringify([owner,location.hash,'platform']);
-    return JSON.stringify([owner, location.hash, window.usesAntigravityOAuth?.(owner),
-      window.antigravityConnectionId?.(owner), owner && window.VJProfiles?.active(owner)]);
-  } catch { return null; }
-}
+let practiceRunRefresh = null;
 function mountPracticeCoach(section, container, lesson, question, index, result, presentation={}) {
-  const area=document.createElement('details');area.className='practice-coach';area.setAttribute('aria-label','Học cùng thầy Lâm');area.setAttribute('data-teacher-exclude','');
-  const toggle=document.createElement('summary');toggle.textContent='Hỏi thầy Lâm';
-  const button=document.createElement('button');button.type='button';
-  button.textContent=result ? question.mode==='choice'?'Thầy giải thích câu này nhé':'Thầy xem câu em viết nhé' : 'Thầy gợi ý cho em nhé';
-  const status=document.createElement('p');status.className='study-teacher-status';status.setAttribute('role','status');
-  const output=document.createElement('p');output.className='practice-coach-reply';output.hidden=true;
-  const ask=document.createElement('button');ask.type='button';ask.textContent='Hỏi thêm';
-  const content=document.createElement('div');content.className='practice-help-content';
-  content.append(button,status,output,ask);area.append(toggle,content);section.querySelector('.practice-actions').before(area);
-  const operation={current:null};
-  let owner=practiceCoachIdentity();
-  const conversation=globalThis.mountTeacherConversation?.(content,{trigger:ask,lesson,focus:{kind:'question',index},task:question,operation,
-    isCurrent:()=>area.isConnected && area.open && !container.hidden && practiceCoachIdentity()===owner && presentation.isCurrent?.()!==false});
-  ask.onclick=()=>conversation?.open();
-  const teaching=document.createElement('details'),teachingTitle=document.createElement('summary'),teachingHost=document.createElement('div');
-  teaching.className='practice-teaching';teachingTitle.textContent=question.mode==='choice'?'Hiểu đề và các lựa chọn':'Hiểu đề bài';
-  teaching.append(teachingTitle,teachingHost);content.append(teaching);
-  const releaseTeaching=globalThis.mountStudyTeacher?.(teachingHost,{...presentation,lesson,focus:{kind:'question',index},task:question,operation,
-    onFollowup:()=>conversation?.open(),
-    isCurrent:()=>area.isConnected && area.open && teaching.open && !container.hidden && presentation.isCurrent?.()!==false});
-  area.addEventListener('toggle',()=>{if(area.isConnected && !area.open){operation.current?.abort();cancelPracticeCoach();conversation?.clear();}});
-  const refresh=()=>{
-    if(!area.isConnected){operation.current?.abort();if(practiceCoachRefresh===refresh)practiceCoachRefresh=null;return;}
-    const identity=practiceCoachIdentity();
-    if(identity===owner && !container.hidden && presentation.isCurrent?.()!==false)return;
-    owner=identity;operation.current?.abort();cancelPracticeCoach();conversation?.clear();
-    status.textContent='';output.textContent='';output.hidden=true;
-    button.disabled=false;button.setAttribute('aria-busy','false');
-  };
-  practiceCoachRefresh=refresh;
-  button.onclick=async()=>{
-    if(button.disabled || operation.current || !area.isConnected || !area.open || container.hidden || presentation.isCurrent?.()===false)return;
-    const identity=practiceCoachIdentity(), action=result?'feedback':'hint';
-    if(identity===null){status.textContent='Chưa kết nối được với AI. Em mở Cài đặt để chọn lại nhé.';return;}
-    cancelPracticeCoach();
-    const controller=new AbortController();practiceCoachRequest=controller;operation.current=controller;
-    controller.signal.addEventListener('abort',()=>{if(operation.current===controller)operation.current=null;button.disabled=false;button.setAttribute('aria-busy','false');status.textContent='Đã dừng. Em có thể hỏi lại khi cần.';},{once:true});
-    const current=()=>practiceCoachRequest===controller&&!controller.signal.aborted
-      &&area.isConnected&&area.open&&!container.hidden&&practiceCoachIdentity()===identity&&presentation.isCurrent?.()!==false;
-    button.disabled=true;button.setAttribute('aria-busy','true');output.hidden=true;status.textContent=result && question.mode==='writing'?'Thầy đang đọc bài em viết…':'Thầy đang xem câu này cùng em…';
-    try{
-      const attempt=taskAttempt(lesson,question,index);
-      await recordTaskEvent(attempt,'assist',{help:result?'chat':'hint'});
-      const task=await taskReference(question);
-      if(!current())return;
-      const response=await apiFetch('/api/practice/coach',{method:'POST',
-        headers:{'Content-Type':'application/json'},signal:AbortSignal.any([controller.signal,AbortSignal.timeout(45000)]),
-        body:JSON.stringify({lesson,question_index:index,item_id:question.item_id,task,action,attempt_id:attempt.id,
-          ...(attempt.sessionId?{session_id:attempt.sessionId}:{}),
-          ...(result?question.mode==='choice'?{answer_index:result.selected}:{response_text:result.selected}:{})})});
-      const data=await response.json();if(!current())return;
-      if(!response.ok)throw new Error(data.detail||'AI chưa giải thích được. Em vẫn có thể tiếp tục làm bài.');
-      const resultMatches=!result || (question.mode==='writing'
-        ?data.source_correct===null && data.assessment?.comparison==='unassessed'
-        :data.answer_index===question.answer_index && data.correct===result.correct);
-      if(data.item_id!==question.item_id || data.action!==action || typeof data.reply!=='string' || !data.reply.trim()
-        || data.task?.id!==task.id || data.task?.revision!==task.revision || !resultMatches)throw new Error('Câu hỏi hoặc đáp án đã thay đổi. Em mở lại câu này trước khi hỏi nhé.');
-      output.textContent=data.reply;output.hidden=false;status.textContent='';
-    }catch(error){
-      if(current())status.textContent=error.name==='TimeoutError'?'Chưa nhận được lời giải thích. Bài em đã gửi vẫn còn; em có thể thử lại.':error.message||'AI tạm thời chưa trả lời.';
-    }finally{
-      if(operation.current===controller)operation.current=null;
-      if(practiceCoachRequest===controller){practiceCoachRequest=null;button.disabled=false;button.setAttribute('aria-busy','false');}
-    }
-  };
-  if(result?.saved && question.mode==='writing' && question.criteria?.length){area.open=true;void button.onclick();}
-  return ()=>{operation.current?.abort();cancelPracticeCoach();releaseTeaching?.();if(practiceCoachRefresh===refresh)practiceCoachRefresh=null;conversation?.cleanup();area.remove();};
+  const host=document.createElement('div');
+  section.querySelector('.practice-actions').before(host);
+  const owner=typeof signedInUser==='undefined'?null:signedInUser?.user_id;
+  const action=result?'feedback':'hint';
+  const dock=globalThis.mountLessonTutor?.(host,{...presentation,lesson,focus:{kind:'question',index},task:question,
+    title:`Câu ${index+1}`,teachLabel:question.mode==='choice'?'Hiểu đề và các lựa chọn':'Hiểu đề bài',
+    isCurrent:()=>!container.hidden && container.closest?.('#panel-lesson')?.hidden!==true
+      && owner===(typeof signedInUser==='undefined'?null:signedInUser?.user_id) && presentation.isCurrent?.()!==false,
+    coach:{
+      label:result ? question.mode==='choice'?'Thầy giải thích câu này nhé':'Thầy xem câu em viết nhé' : 'Thầy gợi ý cho em nhé',
+      pending:result && question.mode==='writing'?'Thầy đang đọc bài em viết…':'Thầy đang xem câu này cùng em…',
+      automatic:Boolean(result?.saved && question.mode==='writing' && question.criteria?.length),
+      async request(attempt,controller,current){
+        if(!attempt)throw new Error('Bài đã thay đổi. Em mở lại câu này trước khi hỏi nhé.');
+        await recordTaskEvent(attempt,'assist',{help:result?'chat':'hint'});
+        const task=await taskReference(question);
+        if(!current())return;
+        const response=await apiFetch('/api/practice/coach',{method:'POST',
+          headers:{'Content-Type':'application/json'},signal:AbortSignal.any([controller.signal,AbortSignal.timeout(45000)]),
+          body:JSON.stringify({lesson,question_index:index,item_id:question.item_id,task,action,attempt_id:attempt.id,
+            ...(attempt.sessionId?{session_id:attempt.sessionId}:{}),
+            ...(result?question.mode==='choice'?{answer_index:result.selected}:{response_text:result.selected}:{})})});
+        const data=await response.json();if(!current())return;
+        if(!response.ok)throw new Error(data.detail||'Chưa nhận được lời giải thích của thầy. Em vẫn có thể tiếp tục làm bài.');
+        const resultMatches=!result || (question.mode==='writing'
+          ?data.source_correct===null && data.assessment?.comparison==='unassessed'
+          :data.answer_index===question.answer_index && data.correct===result.correct);
+        if(data.item_id!==question.item_id || data.action!==action || typeof data.reply!=='string' || !data.reply.trim()
+          || data.task?.id!==task.id || data.task?.revision!==task.revision || !resultMatches)throw new Error('Câu hỏi hoặc đáp án đã thay đổi. Em mở lại câu này trước khi hỏi nhé.');
+        return data.reply;
+      }
+    }});
+  return ()=>{dock?.cleanup();host.remove();};
 }
-for(const event of ['hashchange','popstate','pagehide','vjbot-account-ready'])globalThis.addEventListener?.(event,()=>{cancelPracticeCoach();practiceCoachRefresh?.();practiceRunRefresh?.();});
-globalThis.addEventListener?.('vjbot-voice-changed',()=>practiceCoachRefresh?.());
-globalThis.addEventListener?.('storage',event=>{
-  if(event.key===null||/^vjbot_ai_(?:active_v1|method|oauth):/.test(event.key)){cancelPracticeCoach();practiceCoachRefresh?.();}
-});
+for(const event of ['hashchange','popstate','pagehide','vjbot-account-ready'])globalThis.addEventListener?.(event,()=>practiceRunRefresh?.());
 
 function taskAssessmentMessage(assessment,matched){
   if(assessment?.comparison==='orthographic_difference')return 'Câu của em chỉ khác mẫu ở cách viết, như dấu câu hoặc khoảng trắng.';
@@ -125,7 +75,7 @@ function renderPracticeSession(container,item,level,skill){
   const completion=document.getElementById('lesson-completion');
   const invalidateRun=()=>{
     if(!section.isConnected || currentRun())return false;
-    cancelPracticeCoach();savedResponses.clear();section.replaceChildren();
+    globalThis.cancelPracticeCoach?.();savedResponses.clear();section.replaceChildren();
     const message=document.createElement('p');message.setAttribute('role','status');message.textContent='Tài khoản đã đổi. Em mở lại bài để tiếp tục nhé.';
     section.append(message);completion.hidden=true;
     return true;
@@ -133,7 +83,7 @@ function renderPracticeSession(container,item,level,skill){
   practiceRunRefresh=invalidateRun;
   function show(focus=false){
     if(!currentRun()){invalidateRun();return;}
-    cancelPracticeCoach();section.replaceChildren();
+    globalThis.cancelPracticeCoach?.();section.replaceChildren();
     if(round.index===round.indices.length){
       delete section.dataset.teacherQuestion;globalThis.setTeacherFocus?.(null);
       section.innerHTML=`<div class="practice-result"><h3 tabindex="-1">${review?'Kết quả lượt ôn':'Kết quả lượt luyện'}</h3>
@@ -238,7 +188,7 @@ function renderPracticeSession(container,item,level,skill){
       feedback.hidden=false;feedback.textContent='Mở hoạt động nghe tương ứng để làm dạng bài này.';
       action.disabled=false;action.textContent='Bỏ qua câu này';action.onclick=()=>{round.blocked++;round.checked=true;round.next();show(true);};return;
     }
-    const presentation={targets:globalThis.mountStudyTeacher?optionTexts.map((element,index)=>globalThis.studyTarget(`question:option:${index}`,element,question.opts[index])):[],
+    const presentation={targets:optionTexts.map((element,index)=>({key:`question:option:${index}`,element,source:question.opts[index]})),
       isCurrent:()=>!container.hidden && round.indices[round.index]===originalIndex,
       onApply:()=>{if(pending?.saved)renderFeedback();}};
     let removeCoach=mountPracticeCoach(section,container,lesson,question,originalIndex,null,presentation);
@@ -281,7 +231,7 @@ function renderPracticeSession(container,item,level,skill){
   }
   function renderPracticeSessionAfterReset(){
     if(!currentRun()){invalidateRun();return;}
-    cancelPracticeCoach();section.remove();renderPracticeSession(container,item,level,skill);
+    globalThis.cancelPracticeCoach?.();section.remove();renderPracticeSession(container,item,level,skill);
     container.querySelector('.practice-session legend')?.focus();
   }
   show();
