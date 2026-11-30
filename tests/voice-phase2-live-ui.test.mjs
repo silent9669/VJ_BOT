@@ -29,8 +29,9 @@ function pushStream(type) {
   return {response,write:text=>controller.enqueue(encoder.encode(text)),close:()=>controller.close(),get cancelled(){return cancelled;}};
 }
 
-function fixture({live={},fetch,route,recognition=true,recordedRecognition=false,userAgent,playback,worklet=false,chatBinding}={}) {
-  let now=0,id=0,valid=true,rms=0;
+function fixture({live={},fetch,route,recognition=true,recordedRecognition=false,userAgent,playback,worklet=false,chatBinding,
+  acquireMicrophone,startWithGreeting,beforeGenerate,asyncRecorder=false,decodeAudio}={}) {
+  let now=0,id=0,valid=true;
   const timers=new Map(),calls=[],states=[],captions=[],errors=[],clips=[],audio=[],recorders=[],recognizers=[],nodes=[],modules=[],sttSignals=[];
   const decoded=[], bufferedSources=[], track={stop(){this.stopped=true;}};
   const schedule=(fn,delay,interval)=>{const key=++id;timers.set(key,{fn,at:now+delay,interval});return key;};
@@ -52,9 +53,9 @@ function fixture({live={},fetch,route,recognition=true,recordedRecognition=false
   }
   class Recorder {
     static isTypeSupported(type){return type.startsWith('audio/webm');}
-    constructor(_stream,options){this.mimeType=options.mimeType;this.state='inactive';recorders.push(this);}
+    constructor(stream,options){this.stream=stream;this.mimeType=options.mimeType;this.state='inactive';recorders.push(this);}
     start(){this.state='recording';}
-    stop(){this.state='inactive';this.onstop?.();}
+    stop(){this.state='inactive';if(asyncRecorder)setImmediate(()=>this.onstop?.());else this.onstop?.();}
     data(size){this.ondataavailable?.({data:new Blob([new Uint8Array(size)],{type:this.mimeType})});}
   }
   class Recognizer {
@@ -66,10 +67,9 @@ function fixture({live={},fetch,route,recognition=true,recordedRecognition=false
   }
   if (recordedRecognition) Recognizer.available=()=>assert.fail('Capability detection must not contact the speech service');
   const audioContext={destination:{},createMediaStreamSource:node,createGain:()=>Object.assign(node(),{gain:{value:1}}),
-    createAnalyser:()=>Object.assign(node(),{getFloatTimeDomainData(buffer){buffer.fill(rms);}}),
     createMediaStreamDestination:()=>Object.assign(node(),{stream:{getAudioTracks:()=>[track]}}),
     createBufferSource(){const result=Object.assign(node(),{start(){this.started=true;},stop(){this.stopped=true;}});bufferedSources.push(result);return result;},
-    async decodeAudioData(bytes){decoded.push(bytes.byteLength);return {duration:1};},
+    async decodeAudioData(bytes){decoded.push(bytes);return decodeAudio ? decodeAudio(bytes) : {duration:1};},
     ...(worklet?{audioWorklet:{async addModule(path){modules.push(path);}}}:{})};
   const window={addEventListener(){},MediaRecorder:Recorder,SpeechRecognition:recognition?Recognizer:undefined,
     AudioWorkletNode:class {constructor(){return Object.assign(node(),{port:{onmessage:null}});}},
@@ -81,7 +81,7 @@ function fixture({live={},fetch,route,recognition=true,recordedRecognition=false
         finish:()=>wait?.promise,stop(){result.stopped=true;wait?.resolve();},finishPlayback:()=>wait?.resolve()};
       audio.push(result);return result;
     }}};
-  const sink={},mic={};
+  const sink={},mic=localMic();
   const sandbox=vm.createContext({window,AbortController,AbortSignal,TextDecoder,TextEncoder,Blob,btoa,navigator:{userAgent},performance:{now:()=>now},
     setTimeout:schedule,clearTimeout:clear,setInterval:(fn,delay)=>schedule(fn,delay,delay),clearInterval:clear,
     apiFetch(path,options){
@@ -94,11 +94,37 @@ function fixture({live={},fetch,route,recognition=true,recordedRecognition=false
       throw new Error(`Unexpected request: ${path}`);
     }});
   for (const script of scripts) vm.runInContext(script,sandbox);
-  const engine=window.VJLiveCascaded.create({audioContext,microphone:mic,sink,live:{stt_source:'browser',stt_language:'ja',turn_mode:'ptt',barge_in:true,...live},
+  const engine=window.VJLiveCascaded.create({audioContext,microphone:acquireMicrophone?null:mic,acquireMicrophone,sink,startWithGreeting,beforeGenerate,
+    live:{stt_source:'browser',stt_language:'ja',turn_mode:'ptt',barge_in:true,...live},
     route:route || (async()=>routeSingle),stt:async signal=>{sttSignals.push(signal);return sttRoute;},context:async()=>reference,chatBinding,
     current:()=>valid,onState:state=>states.push(state),onCaption:caption=>captions.push(caption),onError:(message,fatal=false)=>errors.push({message,fatal})});
-  return {engine,calls,states,captions,errors,clips,audio,recorders,recognizers,nodes,modules,sttSignals,timers,advance,decoded,bufferedSources,track,
-    level:value=>{rms=value;},invalidate:()=>{valid=false;}};
+  function emit(rms,count,marker=Math.round(rms*32767)) {
+    for(let i=0;i<count;i++){
+      advance(30);
+      const pcm=new Int16Array(480).fill(marker);
+      nodes.findLast(node=>node.port)?.port.onmessage?.({data:{rms,pcm:pcm.buffer}});
+    }
+  }
+  return {engine,calls,states,captions,errors,clips,audio,recorders,recognizers,nodes,modules,sttSignals,timers,advance,decoded,bufferedSources,track,mic,emit,
+    invalidate:()=>{valid=false;}};
+}
+
+function localMic() {
+  const track={enabled:true,stop(){this.stops=(this.stops??0)+1;}};
+  return {track,getTracks:()=>[track],getAudioTracks:()=>[track]};
+}
+function wavHeader(bytes) {
+  const header=Buffer.from(bytes);
+  assert.equal(header.toString('ascii',0,4),'RIFF');
+  assert.equal(header.readUInt32LE(4),header.length-8);
+  assert.equal(header.toString('ascii',8,16),'WAVEfmt ');
+  assert.equal(header.readUInt16LE(20),1);
+  assert.equal(header.readUInt16LE(22),1);
+  assert.equal(header.readUInt32LE(24),16000);
+  assert.equal(header.readUInt16LE(34),16);
+  assert.equal(header.toString('ascii',36,40),'data');
+  assert.equal(header.readUInt32LE(40),header.length-44);
+  return header;
 }
 
 test('streams Batch 0 before completion, fetches both batches independently, and appends ordered audio with a cross-batch pause',async()=>{
@@ -489,20 +515,95 @@ test('intentional short push-to-talk keeps はい for either STT while tiny reco
   }
 });
 
+test('managed PTT releases the app mic on submit before STT, then reacquires for the next capture',async()=>{
+  const opened=[], acquireMicrophone=async signal=>{const mic=localMic();opened.push({signal,mic});return mic;};
+  const f=fixture({acquireMicrophone,asyncRecorder:true,live:{stt_source:'chat',barge_in:false}});
+  await f.engine.start();
+  assert.equal(opened.length,0);
+  f.engine.toggleTalk();await cycle();
+  assert.equal(f.recorders[0].stream,opened[0].mic);
+  assert.equal(opened[0].signal.aborted,false);
+  f.recorders[0].data(1024);f.engine.toggleTalk();
+  assert.equal(opened[0].mic.track.stops,1);
+  assert.equal(opened[0].signal.aborted,true);
+  assert.equal(f.calls.filter(call=>call.path==='/api/stt').length,1,'final recorder data is still pending');
+  await cycle();
+  assert.equal(f.calls.filter(call=>call.path==='/api/stt').length,2);
+  f.engine.toggleTalk();await cycle();
+  assert.equal(f.recorders[1].stream,opened[1].mic);
+  f.recorders[1].data(2*1024*1024+1);await cycle();
+  assert.equal(opened[1].mic.track.stops,1);
+  assert.equal(opened[1].signal.aborted,true);
+  assert.equal(f.calls.filter(call=>call.path==='/api/stt').length,2);
+  f.engine.stop();
+});
+
+test('cancelling pending PTT, switching mode, muting and stopping release even late permission grants',async()=>{
+  const requests=[], acquireMicrophone=signal=>{const request=deferred();requests.push({signal,...request});return request.promise;};
+  const f=fixture({acquireMicrophone,worklet:true,live:{stt_source:'chat',barge_in:false}});
+  await f.engine.start();
+  const late=async index=>{
+    const mic=localMic();
+    assert.equal(requests[index].signal.aborted,true);
+    requests[index].resolve(mic);await cycle();
+    assert.equal(mic.track.stops,1);
+  };
+  f.engine.toggleTalk();assert.equal(f.states.at(-1).openingMic,true);
+  f.engine.toggleTalk();assert.equal(f.states.at(-1).openingMic,false);
+  await late(0);
+  f.engine.toggleTalk();f.engine.setMode('vad');await cycle();await late(1);
+  f.engine.setMuted(true);await late(2);
+  f.engine.setMuted(false);await cycle();
+  const activeVad=localMic();
+  requests[3].resolve(activeVad);await cycle();
+  assert.equal(activeVad.track.stops,undefined);
+  f.engine.setMode('ptt');
+  assert.equal(activeVad.track.stops,1);
+  assert.equal(requests[3].signal.aborted,true);
+  assert(f.nodes.every(node=>node.disconnected));
+  f.engine.toggleTalk();f.engine.stop();await late(4);
+  assert.equal(f.recorders.length,0);
+  assert.equal(f.errors.length,0);
+  assert.equal(f.timers.size,0);
+});
+
+test('Browser PTT with track input never recognizes the live mic and stops it before feeding the recording',async()=>{
+  const mic=localMic();
+  const f=fixture({recordedRecognition:true,acquireMicrophone:async()=>mic,live:{barge_in:false}});
+  await f.engine.start();
+  f.engine.toggleTalk();await cycle();
+  assert.equal(f.recorders[0].stream,mic);
+  assert.equal(f.recognizers.length,0);
+  f.recorders[0].data(1024);f.engine.toggleTalk();
+  assert.equal(mic.track.stops,1);
+  await cycle();
+  assert.equal(f.decoded[0].byteLength,1024);
+  assert.equal(f.recognizers[0].track,f.track);
+  f.engine.setMuted(true);
+  assert.equal(f.recognizers[0].aborted,true);
+  assert.equal(f.track.stopped,true);
+  assert.equal(f.calls.filter(call=>call.path==='/api/live/turn').length,1);
+  f.engine.stop();
+});
+
 test('automatic Browser STT drops noise and only sends the complete confirmed recording, including audio before confirmation',async()=>{
   const f=fixture({worklet:true,recordedRecognition:true,live:{turn_mode:'vad'}});await f.engine.start();
-  const port=f.nodes.find(node=>node.port).port;
-  const emit=(rms,count)=>{for(let i=0;i<count;i++){f.advance(30);port.onmessage({data:{rms}});}};
+  const {emit}=f;
   emit(0,10);
-  for (let i=0;i<2;i++){emit(0.06,2);f.recorders[i].data(1024);emit(0,3);}
+  for (let i=0;i<2;i++){emit(0.06,2);emit(0,3);}
   assert.equal(f.recognizers.length,0);
   assert.equal(f.decoded.length,0);
-  emit(0.06,1);f.recorders[2].data(256);
-  emit(0.06,4);
+  for(let i=1;i<=12;i++)emit(0,1,i);
+  emit(0.06,1,61);
+  emit(0.06,4,62);
   assert.equal(f.states.at(-1).phase,'recording');
   assert.equal(f.recognizers.length,0);
-  f.recorders[2].data(768);emit(0,25);await cycle();
-  assert.deepEqual(f.decoded,[1024],'The first chunk before VAD confirmation is required');
+  emit(0,25);await cycle();
+  const wav=wavHeader(f.decoded[0]);
+  assert.equal(wav.length,44+(10+5+25)*960);
+  assert.equal(wav.readInt16LE(44),3,'only the last 300 ms precedes the trigger');
+  assert.equal(wav.readInt16LE(44+10*960),61,'the onset frame precedes confirmation');
+  assert.equal(wav.readInt16LE(44+14*960),62);
   const [recognizer]=f.recognizers, [buffer]=f.bufferedSources;
   assert.equal(recognizer.track,f.track);
   assert.equal(buffer.started,undefined);
@@ -514,19 +615,45 @@ test('automatic Browser STT drops noise and only sends the complete confirmed re
   f.engine.stop();assert.equal(f.timers.size,0);
 });
 
+test('automatic Browser STT releases a turn if decoding never completes',async()=>{
+  const decode=deferred(),f=fixture({worklet:true,recordedRecognition:true,decodeAudio:()=>decode.promise,
+    startWithGreeting:false,live:{turn_mode:'vad',barge_in:false}});
+  await f.engine.start();
+  f.emit(0,10);f.emit(0.06,14);f.emit(0,25);await cycle();
+  assert.equal(f.decoded.length,1);
+  assert.equal(f.states.at(-1).phase,'thinking');
+  f.advance(4000);
+  assert.equal(f.states.at(-1).phase,'listening');
+  assert.match(f.errors[0].message,/Không ghi được âm thanh/);
+  decode.resolve({duration:1});await cycle();
+  assert.equal(f.recognizers.length,0);
+  f.engine.stop();assert.equal(f.timers.size,0);
+});
+
+test('automatic capture closes a completed utterance when the quiet floor drifts up',async()=>{
+  const f=fixture({worklet:true,live:{turn_mode:'vad',stt_source:'chat'},startWithGreeting:false});
+  await f.engine.start();
+  f.emit(0.001,14);f.emit(0.045,17);f.emit(0.008,27);await cycle();
+  const recordings=()=>f.calls.filter(call=>call.path==='/api/stt' && !call.body.action);
+  assert.equal(recordings().length,1);
+  assert.equal(f.states.at(-1).phase,'listening');
+  f.emit(0.008,12);f.emit(0.045,17);f.emit(0.008,27);await cycle();
+  assert.equal(recordings().length,2);
+  f.engine.stop();
+});
+
 test('desktop Chrome 137 can replace pending Browser STT with a confirmed spoken correction',async()=>{
   const f=fixture({worklet:true,userAgent:'Mozilla/5.0 (X11; Linux x86_64) Chrome/137.0.0.0 Safari/537.36',
     live:{turn_mode:'vad'}});await f.engine.start();
   assert.equal(f.states.at(-1).mode,'vad');
-  const port=f.nodes.find(node=>node.port).port;
-  const emit=(rms,count)=>{for(let i=0;i<count;i++){f.advance(30);port.onmessage({data:{rms}});}};
-  emit(0,10);emit(0.06,5);f.recorders[0].data(1024);emit(0,25);await cycle();
+  const {emit}=f;
+  emit(0,10);emit(0.06,5);emit(0,25);await cycle();
   const [old]=f.recognizers;
   const lateResult=old.onresult, lateEnd=old.onend;
   emit(0.06,2);emit(0,3);assert.equal(old.aborted,undefined);
   emit(0.06,5);assert.equal(old.aborted,true);assert.equal(f.states.at(-1).phase,'recording');
   lateResult({results:[Object.assign([{transcript:'古い答え'}],{isFinal:true})]});lateEnd();
-  f.recorders[2].data(1024);emit(0,25);await cycle();
+  emit(0,25);await cycle();
   f.recognizers[1].onaudiostart();
   f.recognizers[1].result('いいえ');f.bufferedSources[1].onended();await cycle();
   assert.deepEqual(f.calls.filter(call=>call.path==='/api/live/turn').map(call=>call.body.command||call.body.transcript),['start','いいえ']);
@@ -534,7 +661,8 @@ test('desktop Chrome 137 can replace pending Browser STT with a confirmed spoken
 });
 
 test('microphone-only Browser STT stays on PTT without quietly switching services',async()=>{
-  const f=fixture({worklet:true,live:{turn_mode:'vad'}});await f.engine.start();
+  const f=fixture({worklet:true,live:{turn_mode:'vad',barge_in:false},
+    acquireMicrophone:()=>assert.fail('no app microphone for a microphone-only recognizer')});await f.engine.start();
   assert.equal(f.states.at(-1).mode,'ptt');
   assert.match(f.errors.at(-1).message,/Bấm để nói/);
   f.engine.setMode('vad');assert.equal(f.states.at(-1).mode,'ptt');
@@ -551,34 +679,113 @@ test('AudioWorklet VAD captures at onset, blocks echo during teacher playback, a
   assert.deepEqual(f.modules,['voice/vad-worklet.js']);
   assert.equal(f.states.at(-1).phase,'speaking');
   const port=f.nodes.find(node=>node.port).port;
-  const emit=(rms,count)=>{for (let i=0;i<count;i++){f.advance(30);port.onmessage({data:{rms}});}};
-  emit(0.025,8);assert.equal(f.recorders.length,0);
+  const {emit}=f;
+  emit(0.025,8);assert.equal(f.states.at(-1).phase,'speaking');
   emit(0.042,9);emit(0,25);await cycle();
   assert.equal(f.audio[0].stopped,undefined,'a 240 ms interjection must not cut off the tutor');
   assert.equal(f.calls.filter(call=>call.path==='/api/stt').length,1);
   assert.equal(f.errors.length,0);
-  emit(0.042,1);assert.equal(f.recorders[1].state,'recording');assert.equal(f.audio[0].stopped,undefined);
+  emit(0.042,1);assert.equal(f.audio[0].stopped,undefined);
   emit(0.042,11);assert.equal(f.audio[0].stopped,undefined);
   emit(0.042,1);assert.equal(f.audio[0].stopped,true);assert.equal(f.states.at(-1).phase,'recording');
-  f.recorders[1].data(1024);emit(0,25);await cycle();
+  emit(0,25);await cycle();
   assert.equal(f.calls.filter(call=>call.path==='/api/stt').length,2);
   f.engine.stop();await opening;
   assert.equal(port.onmessage,null);assert(f.nodes.every(node=>node.disconnected));assert.equal(f.timers.size,0);
 });
 
-test('analyser fallback and PTT respect disabled barge-in; undersized recordings never leave the browser',async()=>{
-  const f=fixture({playback:true,live:{turn_mode:'vad',stt_source:'chat',barge_in:false}});
-  const opening=f.engine.start();await cycle();f.level(0.1);f.advance(300);
-  assert.equal(f.recorders.length,0);
-  f.engine.setMode('ptt');f.engine.toggleTalk();assert.equal(f.recorders.length,0);
+test('unsupported pre-roll falls back to PTT; disabled barge-in and tiny recordings prevent STT',async()=>{
+  const mic=localMic();
+  const f=fixture({playback:true,live:{turn_mode:'vad',stt_source:'chat',barge_in:false},acquireMicrophone:async()=>mic});
+  const opening=f.engine.start();await cycle();
+  assert.equal(f.states.at(-1).mode,'ptt');
+  assert.match(f.errors.at(-1).message,/Bấm để nói/);
+  f.engine.toggleTalk();assert.equal(f.recorders.length,0);
   f.audio[0].finishPlayback();await opening;
-  f.engine.setMode('vad');f.advance(180);assert.equal(f.recorders.length,0,'teacher tail is still gated');
-  f.advance(120);assert.equal(f.recorders.length,1,'analyser may capture once the teacher tail ends');
-  f.engine.setMode('ptt');assert.equal(f.recorders[0].state,'inactive');
-  f.engine.toggleTalk();f.recorders[1].data(511);f.advance(400);f.engine.toggleTalk();
+  f.engine.setMode('vad');
+  assert.equal(f.states.at(-1).mode,'ptt');
+  f.engine.toggleTalk();await cycle();f.recorders[0].data(511);f.engine.toggleTalk();
   assert.equal(f.calls.filter(call=>call.path==='/api/stt').length,1);
   assert.equal(f.errors.at(-1).fatal,false);
   f.engine.stop();assert.equal(f.timers.size,0);
+});
+
+test('VAD without barge-in waits for the teacher and the playback tail before confirming speech',async()=>{
+  const f=fixture({worklet:true,playback:true,live:{turn_mode:'vad',stt_source:'chat',barge_in:false}});
+  const opening=f.engine.start();await cycle();
+  f.emit(0.1,20);
+  assert.equal(f.states.at(-1).phase,'speaking');
+  assert.equal(f.audio[0].stopped,undefined);
+  f.audio[0].finishPlayback();await opening;
+  f.emit(0.1,6);
+  assert.equal(f.states.at(-1).phase,'listening');
+  f.emit(0.1,16);
+  assert.equal(f.states.at(-1).phase,'recording');
+  f.emit(0,25);await cycle();
+  assert.equal(f.calls.filter(call=>call.path==='/api/stt' && !call.body.action).length,1);
+  f.engine.stop();
+});
+
+test('quiet-floor adaptation permits quiet speech, rejects unconfirmed bursts and uses a lower sustain threshold',async()=>{
+  const f=fixture({worklet:true,startWithGreeting:false,live:{turn_mode:'vad',stt_source:'chat'}});
+  await f.engine.start();
+  f.emit(0.007,36);
+  f.emit(0.016,4);f.emit(0.007,25);
+  assert.equal(f.states.some(state=>state.phase==='recording'),false,'learned room floor gates a quiet burst');
+  f.emit(0.021,3);f.emit(0.007,25);
+  assert.equal(f.states.some(state=>state.phase==='recording'),false,'an onset still requires sustained confirmation');
+  f.emit(0.021,5);
+  assert.equal(f.states.at(-1).phase,'recording');
+  f.emit(0.013,10);f.emit(0.007,25);await cycle();
+  const result=f.calls.find(call=>call.path==='/api/stt' && !call.body.action);
+  assert.equal(result.body.mime_type,'audio/wav');
+  wavHeader(Buffer.from(result.body.audio,'base64'));
+  assert.equal(f.calls.find(call=>call.path==='/api/live/turn').body.transcript,'猫です。');
+  f.engine.stop();
+});
+
+test('steady room noise above the startup onset calibrates without a false turn and keeps bounded pre-roll',async()=>{
+  const f=fixture({worklet:true,startWithGreeting:false,live:{turn_mode:'vad',stt_source:'chat'}});
+  await f.engine.start();
+  f.emit(0.014,60,17);
+  assert.equal(f.states.some(state=>state.phase==='recording'),false);
+  assert.equal(f.calls.filter(call=>call.path==='/api/stt').length,1);
+  f.emit(0.048,13,61);
+  assert.equal(f.states.at(-1).phase,'recording');
+  f.emit(0.014,25,17);await cycle();
+  const request=f.calls.find(call=>call.path==='/api/stt' && !call.body.action);
+  const wav=wavHeader(Buffer.from(request.body.audio,'base64'));
+  assert.equal(wav.readInt16LE(44+9*960),17);
+  assert.equal(wav.readInt16LE(44+10*960),61);
+  f.engine.stop();
+});
+
+test('modulated quiet speech can be the first sound after opening',async()=>{
+  const f=fixture({worklet:true,startWithGreeting:false,live:{turn_mode:'vad',stt_source:'chat'}});
+  await f.engine.start();
+  for (const level of [0.013,0.016,0.0105,0.0185,0.014]) f.emit(level,1);
+  assert.equal(f.states.at(-1).phase,'recording');
+  f.emit(0.009,10);f.emit(0,25);await cycle();
+  const request=f.calls.find(call=>call.path==='/api/stt' && !call.body.action);
+  const wav=wavHeader(Buffer.from(request.body.audio,'base64'));
+  assert.equal(wav.readInt16LE(44),Math.round(0.013*32767));
+  f.engine.stop();
+});
+
+test('a direct session has no greeting and awaits the per-turn guard before requesting Live',async()=>{
+  const gate=deferred(), related=[];
+  const f=fixture({startWithGreeting:false,beforeGenerate:details=>{related.push(details);return gate.promise;}});
+  await f.engine.start();
+  assert.equal(f.calls.length,0);
+  assert.equal(f.states.at(-1).phase,'listening');
+  f.engine.toggleTalk();f.recognizers[0].result('猫です。');f.engine.toggleTalk();await cycle();
+  assert.equal(f.calls.length,0);
+  assert.equal(related.length,1);
+  assert.equal(related[0].transcript,'猫です。');
+  assert.equal(related[0].reference,reference);
+  gate.resolve();await cycle();
+  assert.equal(f.calls[0].path,'/api/live/turn');
+  f.engine.stop();
 });
 
 test('PTT barge-in and later ownership loss cancel readers and suppress stale audio, captions and state',async()=>{
@@ -656,19 +863,27 @@ test('live SSE exceeds its aggregate cap even when every individual event is sho
   f.engine.stop();
 });
 
-test('the worklet reports interval RMS, not raw audio',()=>{
-  const reports=[];
-  let Processor;
-  vm.runInNewContext(source('vad-worklet'),{sampleRate:48000,AudioWorkletProcessor:class {
-    port={postMessage:row=>reports.push(row)};
-  },registerProcessor(name,processor){assert.equal(name,'vjbot-vad-processor');Processor=processor;}});
-  const vad=new Processor(), samples=new Float32Array(128).fill(0.25);
-  for (let i=0;i<11;i++) assert.equal(vad.process([[samples]]),true);
-  assert.equal(reports.length,0);
-  vad.process([[samples]]);
-  assert.equal(reports.length,1);
-  assert.equal(reports[0].rms,0.25);
-  assert.deepEqual(Object.keys(reports[0]),['rms']);
+test('the worklet reports interval RMS and transferable 16 kHz mono PCM at standard input rates',()=>{
+  for (const sampleRate of [16000,44100,48000]) {
+    const reports=[];
+    let Processor;
+    vm.runInNewContext(source('vad-worklet'),{sampleRate,AudioWorkletProcessor:class {
+      port={postMessage(row,transfer){assert.equal(transfer[0],row.pcm);reports.push(row);}};
+    },registerProcessor(name,processor){assert.equal(name,'vjbot-vad-processor');Processor=processor;}});
+    const vad=new Processor(), samples=new Float32Array(128).fill(0.25);
+    let remaining=sampleRate*0.03-1;
+    while(remaining>0){
+      const n=Math.min(samples.length,remaining);
+      assert.equal(vad.process([[samples.subarray(0,n)]]),true);
+      remaining-=n;
+    }
+    assert.equal(reports.length,0);
+    vad.process([[samples]]);
+    assert.equal(reports.length,1);
+    assert.equal(reports[0].rms,0.25);
+    assert.equal(reports[0].pcm.byteLength,960);
+    assert.equal(new DataView(reports[0].pcm).getInt16(958,true),8192);
+  }
 });
 
 test('the stitcher stops a pending decode without closing or scheduling on the shared context',async()=>{
@@ -704,16 +919,20 @@ test('only completed turns update the session language preference',async()=>{
 
 test('an automatic recording capped at 30 seconds waits for quiet instead of interrupting its own STT',async()=>{
   const result=deferred();
-  const f=fixture({live:{turn_mode:'vad',stt_source:'chat'},fetch(call){
+  const f=fixture({worklet:true,startWithGreeting:false,live:{turn_mode:'vad',stt_source:'chat'},fetch(call){
     if(call.path==='/api/stt' && !call.body.action)return result.promise;
   }});
   await f.engine.start();
-  f.level(0.06);f.advance(500);f.recorders[0].data(2048);
-  f.advance(30000);await cycle();
+  f.emit(0,10);f.emit(0.06,1017);await cycle();
   const transcription=f.calls.at(-1);
   assert.equal(transcription.path,'/api/stt');assert(!transcription.body.action);
-  f.advance(800);await cycle();
-  assert.equal(f.recorders.length,1);assert.equal(transcription.options.signal.aborted,false);
+  assert.equal(transcription.body.mime_type,'audio/wav');
+  const wav=wavHeader(Buffer.from(transcription.body.audio,'base64'));
+  assert.equal(wav.length,44+(10+1000)*960);
+  assert(wav.length<2*1024*1024);
+  f.emit(0.06,30);await cycle();
+  assert.equal(f.calls.filter(call=>call.path==='/api/stt' && !call.body.action).length,1);
+  assert.equal(transcription.options.signal.aborted,false);
   f.engine.stop();result.resolve(Response.json({text:'猫です。'}));await cycle();
   assert.equal(transcription.options.signal.aborted,true);
 });

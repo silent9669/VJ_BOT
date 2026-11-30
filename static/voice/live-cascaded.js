@@ -1,6 +1,22 @@
 (function () {
   const maxAudio=2*1024*1024, maxText=4000, maxSegments=16, managedTtsSegments=8;
   const minSpeech=350, maxRecording=30000, hangover=750;
+  const pcmRate=16000, pcmFrame=480, preRollFrames=10, wavHeader=44;
+  const quietWeight=1-Math.exp(-30/400);
+  function pcmWav(chunks,samples) {
+    const dataBytes=samples*2, header=new ArrayBuffer(wavHeader), view=new DataView(header);
+    view.setUint32(0,0x52494646); // RIFF
+    view.setUint32(4,dataBytes+36,true);
+    view.setUint32(8,0x57415645); // WAVE
+    view.setUint32(12,0x666d7420); // fmt
+    view.setUint32(16,16,true);
+    view.setUint16(20,1,true);view.setUint16(22,1,true);
+    view.setUint32(24,pcmRate,true);view.setUint32(28,pcmRate*2,true);
+    view.setUint16(32,2,true);view.setUint16(34,16,true);
+    view.setUint32(36,0x64617461); // data
+    view.setUint32(40,dataBytes,true);
+    return new Blob([header,...chunks],{type:'audio/wav'});
+  }
   // The Worker limits the request to 20 KiB; reserve room for a device connection and its JSON escaping.
   const maxTurnBytes=18*1024;
   const textEncoder=new TextEncoder();
@@ -161,7 +177,8 @@
     return {segments,reply};
   }
 
-  function create({audioContext,microphone,sink,live,route,stt,context,current,chatBinding,chatProfile,sttProvider:preflightStt,onState,onCaption,onError}) {
+  function create({audioContext,microphone,acquireMicrophone,sink,live,route,stt,context,current,chatBinding,chatProfile,
+    sttProvider:preflightStt,startWithGreeting=true,beforeGenerate,onState,onCaption,onError}) {
     const session=new AbortController(), epoch=performance.now();
     const chatOptions=chatRequest(chatBinding,chatProfile);
     const transcriptionOptions=sttOptions(live,chatBinding,chatProfile);
@@ -175,7 +192,9 @@
     const browserPttOnly='Trình duyệt này không chép được bản ghi ở chế độ tự động. Em dùng Bấm để nói nhé.';
     let mode=live.turn_mode, muted=false, phase='connecting', sttProvider=null;
     let started=false, ready=false, sequence=0, active=null, capture=null, pendingBrowser=null, setupTimer;
-    let source=null, detector=null, pollTimer, vadMute=null;
+    let source=null,detector=null,vadMute=null,vadModule,vadAttempt=0,vadCancel,micRequest=null;
+    let noiseFloor=0,floorCalibration=[];
+    const preRoll=[];
     let history=[], lastAudio=null, slowerSteps=0;
     let japaneseOnly=live.japanese_only===true;
     let speakerEndedAt=-Infinity, waitForQuiet=false;
@@ -190,7 +209,7 @@
     function state(next=phase) {
       if (phase==='speaking' && next!=='speaking') speakerEndedAt=time();
       phase=next;
-      if (ownsSession()) onState({phase,mode,muted,sttProvider});
+      if (ownsSession()) onState({phase,mode,muted,sttProvider,openingMic:capture?.openingMic===true});
     }
     function caption(turn,role,text,start_ms,end_ms) {
       if (owns(turn)) onCaption({role,key:'cascaded-'+turn.id+'-'+role,text,start_ms,end_ms});
@@ -235,54 +254,78 @@
     function stop() {
       if (session.signal.aborted) return;
       session.abort();ready=false;
-      clearTimeout(setupTimer);clearInterval(pollTimer);
+      clearTimeout(setupTimer);
       releaseCapture(capture);releaseTurn();
-      if (detector?.port) detector.port.onmessage=null;
-      source?.disconnect();detector?.disconnect();vadMute?.disconnect();
-      source=detector=vadMute=null;
+      disconnectVad();closeMic();
       history=[];lastAudio=null;
     }
-    async function initVad() {
-      // Use a silent output connection so the graph keeps processing without monitoring the microphone.
-      if (audioContext.audioWorklet && window.AudioWorkletNode) {
-        let timer;
-        const signal=session.signal;
-        let cancel;
-        try {
-          await Promise.race([audioContext.audioWorklet.addModule('voice/vad-worklet.js'),
-            new Promise((_,reject)=>{
-              cancel=()=>reject(signal.reason);
-              signal.addEventListener('abort',cancel,{once:true});
-              timer=setTimeout(()=>reject(new Error('AudioWorklet timeout')),2000);
-            })]);
-          if (!ownsSession()) return;
-          detector=new window.AudioWorkletNode(audioContext,'vjbot-vad-processor');
-          vadMute=audioContext.createGain();vadMute.gain.value=0;
-          detector.connect(vadMute).connect(audioContext.destination);
-          source=audioContext.createMediaStreamSource(microphone);source.connect(detector);
-          detector.port.onmessage=event=>observe(event.data?.rms);
-          return;
-        } catch {
-          source?.disconnect();detector?.disconnect();vadMute?.disconnect();
-          source=detector=vadMute=null;
-        } finally {
-          clearTimeout(timer);signal.removeEventListener('abort',cancel);
-        }
-      }
-      if (!ownsSession()) return;
+    const stopTracks=stream=>stream?.getTracks().forEach(track=>track.stop());
+    function closeMic() {
+      const request=micRequest;
+      micRequest=null;
+      stopTracks(microphone);microphone=null;
+      request?.abort();
+    }
+    async function openMic() {
+      const request=micRequest=new AbortController();
       try {
-        detector=audioContext.createAnalyser();detector.fftSize=1024;
-        const samples=new Float32Array(detector.fftSize);
-        source=audioContext.createMediaStreamSource(microphone);source.connect(detector);
-        pollTimer=setInterval(()=>{
-          if (!ownsSession() || !ready || muted || mode!=='vad') return;
-          detector.getFloatTimeDomainData(samples);
-          let squares=0;
-          for (const sample of samples) squares+=sample*sample;
-          observe(Math.sqrt(squares/samples.length));
-        },30);
+        const stream=await acquireMicrophone?.(request.signal);
+        if (!ownsSession() || micRequest!==request) {stopTracks(stream);return null;}
+        if (!stream) throw new Error(captureError);
+        return microphone=stream;
+      } catch (error) {
+        if (!ownsSession() || micRequest!==request) return null;
+        closeMic();throw error;
+      }
+    }
+    function disconnectVad() {
+      vadAttempt++;
+      vadCancel?.();vadCancel=null;
+      if (detector) {detector.port.onmessage=null;detector.port.close?.();}
+      source?.disconnect();detector?.disconnect();vadMute?.disconnect();
+      source=detector=vadMute=null;
+      preRoll.length=0;noiseFloor=0;floorCalibration=[];waitForQuiet=false;
+    }
+    const vadIssue=()=>sttProvider==='browser' && !recordedBrowserStt ? browserPttOnly
+      : !audioContext.audioWorklet || !window.AudioWorkletNode ? 'Trình duyệt không hỗ trợ thu tiếng nói tự động. Em dùng Bấm để nói nhé.' : '';
+    function fallBackToPtt(text) {
+      disconnectVad();
+      mode='ptt';
+      if (micRequest || !live.barge_in || sttProvider==='browser' && !recordedBrowserStt) closeMic();
+      state();
+      if (ownsSession()) onError(text);
+    }
+    async function enableVad() {
+      const attempt=++vadAttempt;
+      const current=()=>ownsSession() && attempt===vadAttempt && mode==='vad' && !muted;
+      let timer;
+      try {
+        // Do not request a mic when this browser cannot maintain the local pre-roll.
+        await Promise.race([vadModule??=audioContext.audioWorklet.addModule('voice/vad-worklet.js'),
+          new Promise((_,reject)=>{
+            vadCancel=()=>{clearTimeout(timer);reject(new Error('AudioWorklet cancelled'));};
+            timer=setTimeout(()=>reject(new Error('AudioWorklet timeout')),2000);
+          })]);
       } catch {
-        source?.disconnect();detector?.disconnect();source=detector=null;
+        if (current()) fallBackToPtt('Trình duyệt không hỗ trợ thu tiếng nói tự động. Em dùng Bấm để nói nhé.');
+        return;
+      } finally {
+        clearTimeout(timer);
+        if (attempt===vadAttempt) vadCancel=null;
+      }
+      if (!current()) return;
+      try {
+        const stream=microphone || await openMic();
+        if (!stream || !current()) return;
+        detector=new window.AudioWorkletNode(audioContext,'vjbot-vad-processor',{channelCount:1,channelCountMode:'explicit',channelInterpretation:'speakers'});
+        vadMute=audioContext.createGain();vadMute.gain.value=0;
+        // The silent output keeps the worklet active without monitoring the microphone.
+        detector.connect(vadMute).connect(audioContext.destination);
+        source=audioContext.createMediaStreamSource(stream);source.connect(detector);
+        const port=detector.port;
+        port.onmessage=event=>{if (detector?.port===port) observe(event.data);};
+      } catch {
+        if (current()) fallBackToPtt(captureError);
       }
     }
     async function start() {
@@ -293,14 +336,18 @@
         const provider=preflightStt ?? await selectStt({live,stt,chatBinding,chatProfile,signal:session.signal,current:ownsSession});
         if (!ownsSession()) return;
         sttProvider=provider;
-        await initVad();
+        const issue=mode==='vad' && vadIssue();
+        if (issue) mode='ptt';
+        if (mode==='vad' && !muted) {
+          // Let the opening/control state proceed while the browser asks for permission.
+          const setup=enableVad();
+          if (microphone) await setup;
+        } else if (mode==='ptt' && (!live.barge_in || provider==='browser' && !recordedBrowserStt)) closeMic();
         if (!ownsSession()) return;
         clearTimeout(setupTimer);ready=true;
-        if (mode==='vad' && (!detector || provider==='browser' && !recordedBrowserStt)) {
-          mode='ptt';state('listening');
-          if (ownsSession()) onError(provider==='browser' && !recordedBrowserStt ? browserPttOnly : 'Trình duyệt không hỗ trợ phát hiện tiếng nói. Em dùng Bấm để nói nhé.');
-        }
-        return sendCommand('start');
+        const greeting=startWithGreeting ? sendCommand('start') : state('listening');
+        if (issue && ownsSession()) onError(issue);
+        return greeting;
       } catch (error) {fatal(error);}
     }
 
@@ -309,6 +356,7 @@
       if (capture===record) capture=null;
       else pendingBrowser=null;
       clearTimeout(record.timer);
+      record.chunks.length=0;
       const {recorder,recognizer,bufferSource,track,destination}=record;
       if (recognizer) {
         recognizer.onresult=recognizer.onerror=recognizer.onend=recognizer.onaudiostart=null;
@@ -318,6 +366,7 @@
         recorder.ondataavailable=recorder.onerror=recorder.onstop=null;
         try {if (recorder.state!=='inactive') recorder.stop();} catch { /* It may already have ended. */ }
       }
+      releasePttMic(record);
       if (bufferSource) {
         bufferSource.onended=null;
         try {bufferSource.stop();} catch { /* It may not have started. */ }
@@ -330,11 +379,12 @@
       if (record.auto && capture===record) waitForQuiet=true;
       releaseCapture(record);
       if (record.turn) turnError(record.turn,new Error(text));
-      else if (text!==noSpeech || !record.auto) onError(text);
+      else if (!record.auto) {state();onError(text);}
+      else if (text!==noSpeech) onError(text);
     }
     function commitCapture(record) {
       if (!ownsSession() || capture!==record) return;
-      if (record.browser && !record.auto) {
+      if (record.browser && !recordedBrowserStt) {
         try { startBrowserRecognition(record); }
         catch {captureErrorFor(record,captureError);return;}
         if (!ownsSession() || capture!==record) return;
@@ -347,14 +397,15 @@
       releaseCapture(record);
       if (turn && owns(turn)) void learnerTurn(turn,text,null,start,end);
     }
-    async function recordEnded(record) {
+    async function recordEnded(record,input) {
       if (capture!==record || !ownsSession()) return;
+      releasePttMic(record);
       const {turn,browser,start,lastLoud,recorder}=record, end=record.end ?? time();
       if (!turn || !owns(turn)) {releaseCapture(record);return;}
       if (record.auto && !browser && lastLoud-start<minSpeech) {
         releaseCapture(record);completeTurn(turn);return;
       }
-      const input=new Blob(record.chunks,{type:recorder.mimeType || record.chunks[0]?.type || record.mime});
+      input??=new Blob(record.chunks,{type:recorder.mimeType || record.chunks[0]?.type || record.mime});
       if (input.size<512 || input.size>maxAudio) {captureErrorFor(record,noSpeech);return;}
       if (!browser) {
         releaseCapture(record);void learnerTurn(turn,'',input,start,end);return;
@@ -362,6 +413,8 @@
       record.end=end;record.chunks.length=0;
       capture=null;pendingBrowser=record;
       state('thinking');
+      clearTimeout(record.timer);
+      record.timer=setTimeout(()=>captureErrorFor(record,captureError),4000);
       try {
         const bytes=await input.arrayBuffer();
         if (!owns(turn) || pendingBrowser!==record) return;
@@ -375,10 +428,15 @@
     function endCapture(record) {
       if (capture!==record || record.end!==undefined || !ownsSession()) return;
       const device=record.recognizer || record.recorder;
-      if (!record.turn || !device) {releaseCapture(record);return;}
+      if (!record.turn) {releaseCapture(record);if (record.openingMic) state();return;}
       record.end=time();clearTimeout(record.timer);
+      if (record.auto) {
+        void recordEnded(record,pcmWav(record.chunks,record.size));
+        return;
+      }
       record.timer=setTimeout(()=>captureErrorFor(record,captureError),4000);
       try {device.stop();} catch {captureErrorFor(record,captureError);}
+      finally {releasePttMic(record);}
     }
     function startBrowserRecognition(record,audio) {
       const recognizer=record.recognizer=new Recognition();
@@ -412,14 +470,30 @@
       };
       recognizer.start(track);
     }
-    function beginCapture(auto,now) {
-      if (!ownsSession() || muted) return;
-      const browser=sttProvider==='browser', record=capture={auto,browser,start:now,lastLoud:now,text:'',chunks:[],size:0};
+    function releasePttMic(record) {
+      if (!record.closeMic) return;
+      record.closeMic=false;
+      closeMic();
+    }
+    function limitRecording(record) {
+      record.timer=setTimeout(()=>{
+        if (record.auto) waitForQuiet=true;
+        endCapture(record);
+      },maxRecording);
+    }
+    async function startPtt() {
+      const browser=sttProvider==='browser';
+      const record=capture={auto:false,browser,start:time(),text:'',chunks:[],size:0};
       try {
-        if (!browser || auto) {
+        if (!browser || recordedBrowserStt) {
+          record.closeMic=!live.barge_in || Boolean(acquireMicrophone);
+          if (!microphone) {record.openingMic=true;state();}
+          const stream=microphone || await openMic();
+          if (!stream || !ownsSession() || capture!==record) return;
+          record.openingMic=false;
           const Recorder=window.MediaRecorder;
-          const mime=record.mime=['audio/webm;codecs=opus','audio/mp4','audio/ogg;codecs=opus'].find(type=>Recorder.isTypeSupported?.(type));
-          const recorder=record.recorder=new Recorder(microphone,mime?{mimeType:mime}:{});
+          const mime=record.mime=['audio/webm;codecs=opus','audio/mp4','audio/ogg;codecs=opus'].find(type=>Recorder?.isTypeSupported?.(type));
+          const recorder=record.recorder=new Recorder(stream,mime?{mimeType:mime}:{});
           recorder.ondataavailable=({data})=>{
             if (capture!==record || !ownsSession() || !data?.size) return;
             record.size+=data.size;
@@ -429,47 +503,90 @@
           recorder.onerror=()=>captureErrorFor(record,captureError);
           recorder.onstop=()=>{void recordEnded(record);};
           recorder.start(250);
+          record.start=time();
         }
-        if (capture!==record || !ownsSession()) return;
-        record.timer=setTimeout(()=>{
-          if (record.auto) waitForQuiet=true;
-          endCapture(record);
-        },maxRecording);
-        if (!auto) commitCapture(record);
+        if (!ownsSession() || capture!==record) return;
+        limitRecording(record);
+        commitCapture(record);
       } catch {captureErrorFor(record,captureError);}
     }
-    function observe(rms) {
-      if (!ownsSession() || !ready || muted || mode!=='vad' || !Number.isFinite(rms)) return;
+    function calibrateFloor(rms) {
+      if (!floorCalibration) return false;
+      const samples=floorCalibration;
+      samples.push(rms);
+      if (samples.length<5) return false;
+      if (samples.length===14) floorCalibration=null;
+      const sorted=samples.slice().sort((a,b)=>a-b), last=sorted.length-1;
+      const low=sorted[Math.ceil(last*0.2)], high=sorted[Math.floor(last*0.8)];
+      // Seed a stable room just above the initial threshold before the fifth
+      // frame can confirm it. Loud or modulated first speech keeps its usual onset.
+      if (low<0.010 || high>0.018 || high-low>0.0015) return false;
+      noiseFloor=Math.max(noiseFloor,low);floorCalibration=null;
+      return true;
+    }
+    function observe({rms,pcm}={}) {
+      if (!ownsSession() || !ready || muted || mode!=='vad' || !Number.isFinite(rms) || pcm?.byteLength!==pcmFrame*2) return;
+      const now=time(), nearSpeaker=phase==='speaking' || now-speakerEndedAt<250;
+      let record=capture;
+      if (!nearSpeaker && !waitForQuiet && phase==='listening' && !record?.turn && calibrateFloor(rms) && record) {
+        // The unconfirmed candidate was room noise, but its recent PCM still belongs in pre-roll.
+        preRoll.push(...record.chunks.slice(-preRollFrames));
+        releaseCapture(record);record=null;
+      }
+      const onset=Math.min(0.040,Math.max(0.010,noiseFloor*2.8));
+      const sustain=onset*0.55;
       if (waitForQuiet) {
-        if (rms<0.012) waitForQuiet=false;
+        if (rms<onset) waitForQuiet=false;
         return;
       }
-      const now=time(), record=capture;
-      const nearSpeaker=phase==='speaking' || now-speakerEndedAt<250;
-      const threshold=nearSpeaker ? 0.035 : 0.022;
+      const threshold=nearSpeaker || record?.nearSpeaker ? Math.max(0.035,onset) : onset;
       if (!record) {
-        // Capture at onset, but never invoke Browser STT until the recording is confirmed.
-        if (rms>=threshold && (phase==='listening' && !nearSpeaker || live.barge_in && ['listening','thinking','speaking'].includes(phase)))
-          beginCapture(true,now);
-        return;
+        if (!(phase==='listening' && !nearSpeaker || live.barge_in && ['listening','thinking','speaking'].includes(phase))) {
+          preRoll.length=0;return;
+        }
+        if (rms<threshold) {
+          if (phase==='listening' && !nearSpeaker) noiseFloor+=quietWeight*(rms-noiseFloor);
+          if (preRoll.length===preRollFrames) preRoll.shift();
+          preRoll.push(pcm);
+          return;
+        }
+        const chunks=preRoll.splice(0);
+        record=capture={auto:true,browser:sttProvider==='browser',start:now,lastLoud:now,nearSpeaker,text:'',
+          chunks,size:chunks.length*pcmFrame};
+        limitRecording(record);
       }
       if (record.end!==undefined) return;
+      record.size+=pcmFrame;
+      if (wavHeader+record.size*2>maxAudio) {captureErrorFor(record,'Bản ghi quá lớn. Em thử nói ngắn hơn nhé.');return;}
+      record.chunks.push(pcm);
       if (!record.turn) {
-        if (rms>=threshold) {
+        record.nearSpeaker ||= nearSpeaker;
+        if (rms>=threshold && (!record.nearSpeaker || live.barge_in)) {
           if (now-record.lastLoud>=60) record.start=now;
           record.lastLoud=now;
           // Do not cut off the tutor for an utterance we would discard as too short.
-          if (now-record.start>=(nearSpeaker ? minSpeech : 120)) commitCapture(record);
-        } else if (now-record.lastLoud>=60 || nearSpeaker && !live.barge_in) releaseCapture(record);
+          if (now-record.start>=(record.nearSpeaker ? minSpeech : 120)) {
+            floorCalibration=null;commitCapture(record);
+          }
+        } else if (now-record.lastLoud>=60 || record.nearSpeaker && !live.barge_in) releaseCapture(record);
       } else {
-        if (rms>=0.012) record.lastLoud=now;
+        if (rms<onset && !nearSpeaker) {
+          const quiet=record.quiet;
+          if (!quiet || Math.abs(rms-quiet.level)>0.002) record.quiet={level:rms,since:now};
+          else if (now-quiet.since>=hangover) {
+            noiseFloor=Math.max(noiseFloor,quiet.level);
+            record.lastLoud=Math.min(record.lastLoud,quiet.since-30);
+            endCapture(record);return;
+          }
+        } else record.quiet=null;
+        if (rms>=(nearSpeaker ? Math.max(0.035,onset)*0.55 : sustain)) record.lastLoud=now;
         else if (now-record.lastLoud>=hangover) endCapture(record);
       }
     }
     function toggleTalk() {
       if (!ownsSession() || !ready || muted || mode!=='ptt') return;
       if (capture) endCapture(capture);
-      else if (phase==='listening' || live.barge_in && ['thinking','speaking'].includes(phase)) beginCapture(false,time());
+      else if (phase==='listening' || live.barge_in && ['thinking','speaking'].includes(phase)) void startPtt();
     }
     function discardCapture() {
       const turn=capture?.turn || pendingBrowser?.turn;
@@ -478,17 +595,30 @@
     }
     function setMode(value) {
       if (!ownsSession() || !['ptt','vad'].includes(value) || mode===value) return;
-      if (ready && value==='vad' && (!detector || sttProvider==='browser' && !recordedBrowserStt)) {
+      const issue=ready && value==='vad' && vadIssue();
+      if (issue) {
         state();
-        if (ownsSession()) onError(sttProvider==='browser' && !recordedBrowserStt ? browserPttOnly : 'Trình duyệt không hỗ trợ chế độ tự động.');
+        if (ownsSession()) onError(issue);
         return;
       }
-      discardCapture();mode=value;state();
+      discardCapture();
+      disconnectVad();
+      mode=value;
+      if (mode==='ptt' && (!live.barge_in || micRequest)) closeMic();
+      state();
+      if (ready && mode==='vad' && !muted) void enableVad();
     }
     function setMuted(value) {
       if (!ownsSession() || muted===Boolean(value)) return;
       muted=Boolean(value);
-      if (muted) discardCapture();
+      if (muted) {
+        discardCapture();disconnectVad();
+        if (acquireMicrophone) closeMic();
+        else microphone?.getAudioTracks().forEach(track=>{track.enabled=false;});
+      } else {
+        microphone?.getAudioTracks().forEach(track=>{track.enabled=true;});
+        if (ready && mode==='vad') void enableVad();
+      }
       state();
     }
 
@@ -607,6 +737,8 @@
         first--;
       }
       payload.history=prior.slice(first);
+      if (beforeGenerate) await beforeGenerate({signal,command,transcript,reference});
+      if (!current()) return;
       const response=await post('/api/live/turn',payload,signal,chatOptions);
       const result=await liveEvents(response,signal,current,(part,segments)=>{
         const now=time();firstAt??=now;

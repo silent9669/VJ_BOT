@@ -143,6 +143,18 @@ input::placeholder,textarea::placeholder {color:var(--muted);opacity:1}
 .chat-input-bar {display:flex;padding:10px 16px 16px!important;gap:8px;align-items:end}
 .chat-text-input {min-height:44px;height:44px;font-size:14px;padding:10px 12px!important;flex:1;min-width:0;resize:vertical}
 .chat-send-btn,.chat-audio-btn {height:44px;min-width:44px;padding:8px 12px;font-size:13px}.chat-send-btn svg {display:none}
+.classroom-modes,.live-lesson-context,.live-recovery,.live-readiness,.teacher-volume{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;min-width:0}
+.classroom-chat-window>.classroom-modes{padding:6px 16px;flex:none}
+.classroom-modes button[aria-pressed=true]{background:var(--ink);color:var(--sheet)}
+.live-lesson-context,.live-recovery{font-size:13px;overflow-wrap:anywhere}
+.live-lesson-context strong{flex:1 1 12rem}
+.live-lesson-context[hidden],.live-recovery[hidden],.live-readiness[hidden],#panel-classroom:has(.classroom-chat-window[data-mode=live]) #chat-lesson-context{display:none}
+.live-readiness{list-style:none;padding:0;margin:0;color:var(--muted);font-size:12px}
+.live-readiness li{border:1px solid var(--line);border-radius:6px;padding:2px 6px}
+.teacher-volume{font-size:13px}
+.teacher-volume input{inline-size:clamp(5rem,16vw,9rem);min-height:24px;accent-color:var(--accent)}
+.teacher-volume output{font-variant-numeric:tabular-nums}
+#panel-classroom .classroom-voice:not([hidden]){overflow:auto}
 .classroom-voice {display:flex;flex-direction:column;flex:1;min-height:0;overflow:auto;padding:24px;gap:16px}
 .live-stage {display:flex;align-items:center;justify-content:center;gap:24px;min-height:180px;background:var(--surface-2);border-radius:6px;flex-shrink:0}
 .live-stage>img {width:76px;height:136px;object-fit:contain;image-rendering:pixelated}

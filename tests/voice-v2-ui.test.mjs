@@ -120,12 +120,40 @@ test('the player keeps same-voice/model gain changes bounded unless the next pea
     boundary:index===1?'arrow':index?'inline':'start'}));
   await window.VJVoice.consume(response(...clips,{type:'done',count:clips.length}),audio.append,()=>true);
   await audio.finish();
-  const normal=0.25178508235883346; // -18 dB RMS target / 0.5 input RMS.
+  const normal=10**(-15/20)/0.5;
   const expected=[normal,normal*1.35,normal*1.35*0.75,4,0.98,0.98*1.35,normal,normal,4,normal,4];
   assert.equal(gains.length,expected.length);
   for (const [index,gain] of gains.entries()) assert.ok(Math.abs(gain-expected[index])<1e-6,
     `gain for clip ${index}: ${gain}, expected ${expected[index]}`);
   assert.ok(Math.abs(starts[1][0]-starts[0][0]-starts[0][2]-0.26)<1e-8);
+});
+
+test('normalization excludes silence and maintains speech gain through an isolated peak',async()=>{
+  const data=new Float32Array(4800);
+  data.fill(0.05,480,960);data.fill(0.05,3360,3840);
+  data[600]=0.95;
+  const sample={numberOfChannels:1,sampleRate:24000,length:data.length,duration:0.2,getChannelData:()=>data};
+  const compressor={threshold:{},knee:{},ratio:{},attack:{},release:{},connect:node=>node,disconnect(){}};
+  const ceiling={connect:node=>node,disconnect(){}};
+  let gain,sourceStart;
+  const audioContext={state:'running',currentTime:0,destination:{},decodeAudioData:async()=>sample,
+    createDynamicsCompressor:()=>compressor,createWaveShaper:()=>ceiling,
+    createBufferSource:()=>({playbackRate:{},connect:node=>node,disconnect(){},start(...args){sourceStart=args;queueMicrotask(()=>this.onended());}}),
+    createGain:()=>({connect:node=>node,disconnect(){},gain:{setValueAtTime(){},linearRampToValueAtTime(value){if(value)gain=value;}}})};
+  const window={};
+  vm.runInNewContext(readFileSync('static/voice/audio-stitcher.js','utf8'),{window,AbortController,setTimeout,clearTimeout,atob,
+    audioDataUrl:()=> 'data:audio/mpeg;base64,SUQzBA=='});
+  const audio=window.VJVoiceStitcher.create({audioContext});
+  try{
+    await audio.append({speed:1,boundary:'start'});
+    await audio.finish();
+    const voicedGain=10**(-15/20)/Math.sqrt((959*0.05**2+0.95**2)/960);
+    assert.ok(Math.abs(gain-voicedGain)<1e-6);
+    assert.ok(gain*0.95>0.98,'the quiet speech is not attenuated to fit a single spike');
+    assert.equal(sourceStart[1],0,'the leading pad retains the quiet start');
+    assert.equal(compressor.threshold.value,-6);assert.equal(compressor.ratio.value,6);
+    assert.ok(Math.abs(ceiling.curve.at(-1)-0.98)<1e-6);
+  }finally{audio.stop();}
 });
 
 function settingsFixture(apiFetch,profileReads=[],storage=new Map(),withLive=false) {
@@ -577,6 +605,29 @@ test('Phase 1 routes restore native Live; settings change live identity but pres
   assert.equal(again.el('live-options').hidden,false);
   assert.ok(['turn','barge','stt','stt-slot','stt-language'].every(name=>!again.el('live-'+name).disabled));
   assert.equal(again.el('live-stt-slot').value,'ja');
+});
+
+test('quick STT recovery changes only the saved Live source and leaves synthesis identity untouched',()=>{
+  const storage=new Map(), reads=[];
+  const {window,el,change,save,saved}=settingsFixture(()=>assert.fail('Changing STT must not make a provider request'),reads,storage,true);
+  const routing=window.VJVoiceRouting;
+  change('primary-profile','local:a');
+  el('primary-voice').value='teacher';
+  el('live-turn').value='ptt';
+  save();
+  const before=saved(), audio=routing.identity(before);
+  assert.equal(routing.alternativeVoiceStt(),'elevenlabs');
+  assert.throws(()=>routing.setLiveStt('browser','vi'),/không dùng được/);
+  assert.deepEqual(saved(),before);
+  routing.setLiveStt('voice');
+  assert.equal(saved().live.stt_source,'voice');
+  assert.equal(el('live-stt').value,'voice');
+  assert.equal(routing.identity(saved()),audio);
+  window.SpeechRecognition=class {};
+  routing.setLiveStt('browser','vi');
+  assert.deepEqual(saved().live,{...before.live,stt_source:'browser',stt_language:'vi'});
+  assert.equal(el('live-stt-language').value,'vi');
+  assert.deepEqual(reads,[]);
 });
 
 test('new routes default to Cascaded and explicit Cascaded preferences survive reload',()=>{
