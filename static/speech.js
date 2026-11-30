@@ -1,4 +1,4 @@
-// Read-aloud owns one request and one audio element. Provider errors never change voices.
+// Read-aloud owns one request and one playback pipeline. Provider errors never change voices.
 let speechPlayback = null;
 
 function speechReading(text, reading = '') {
@@ -55,6 +55,7 @@ function stopSpeech() {
   const previous = speechPlayback;
   speechPlayback = null;
   previous?.controller.abort();
+  previous?.stitcher?.stop();
   if (previous?.audio) {
     previous.audio.pause();
     previous.audio.removeAttribute('src');
@@ -101,6 +102,8 @@ async function playLegacyTTS(text, options = {}) {
   speechPlayback = {controller, audio: null};
   speechStatus(`Đang chuẩn bị âm thanh ${language}…`, true);
   try {
+    const stitcher=(window.AudioContext || window.webkitAudioContext) && window.VJVoiceStitcher?.create();
+    if (stitcher) speechPlayback.stitcher=stitcher;
     let reference={};
     const context=options.preview ? null : options.lesson ? options : globalThis.teacherContext?.();
     if(context?.lesson){
@@ -117,6 +120,15 @@ async function playLegacyTTS(text, options = {}) {
     if (!current()) return;
     if (!response.ok) throw new Error(data.detail || 'Không đọc được lúc này. Hãy thử lại.');
     if (typeof data.audioBase64 !== 'string' || !data.audioBase64) throw new Error('Không nhận được âm thanh giọng nói.');
+    if (stitcher) {
+      await stitcher.append({...data,speed:1,boundary:'start'});
+      if (!current()) return;
+      mascotMgr.setState('speaking');
+      speechStatus(`Đang đọc ${language}`,true);
+      await stitcher.finish();
+      if (current()) stopSpeech();
+      return;
+    }
     const audio = new Audio(audioDataUrl(data));
     speechPlayback = {controller, audio};
     audio.onended = () => {if (current()) stopSpeech();};

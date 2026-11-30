@@ -433,6 +433,29 @@
     if (saved!==localStorage.getItem(prefix+user)) throw changed();
     return {version:2,admin_override:override,provider:kind,profile:profiles.get(name)};
   }
+  function alternativeVoiceStt() {
+    const config=stored(),live=liveConfig(config);
+    if (!config || live.engine!=='cascaded' || live.stt_source==='voice') return null;
+    const name=sttProfileName(config,live.stt_slot);
+    profileRows(config,[name]);
+    return config[name].provider;
+  }
+  function setLiveStt(source,language) {
+    const config=stored(),live=liveConfig(config);
+    if (!config || live.engine!=='cascaded') throw changed();
+    if (source==='voice') {
+      if (!alternativeVoiceStt()) throw changed();
+    } else if (source!=='browser' || !['vi','ja'].includes(language)
+      || !(window.SpeechRecognition || window.webkitSpeechRecognition)) {
+      throw new Error('Nguồn chép lời này không dùng được.');
+    }
+    const next=liveConfig({live:{...live,stt_source:source,stt_language:language ?? live.stt_language}});
+    save({...config,live:next});
+    restoredLive=next;
+    if (liveStt) liveStt.value=next.stt_source;
+    if (liveLanguage) liveLanguage.value=next.stt_language;
+    layoutLive();
+  }
   function audioIdentity(config,legacy=false) {
     assertRole(config);
     const profiles=profileRows(config,names);
@@ -645,6 +668,6 @@
       restore();voiceChanged({live:restoredLive});
     }
   });
-  window.VJVoiceRouting=Object.freeze({stored,prepared,identity,legacyCacheKey,liveIdentity,liveConfig,preparedStt});
+  window.VJVoiceRouting=Object.freeze({stored,prepared,identity,legacyCacheKey,liveIdentity,liveConfig,preparedStt,alternativeVoiceStt,setLiveStt});
   restore();
 })();

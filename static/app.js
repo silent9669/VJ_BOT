@@ -730,6 +730,7 @@ function showLessonDetail(item, level, skill, fromHistory=false,owner=null) {
   const returnToKanji=!owner && (document.body.dataset.page==='kanji' || location.hash.startsWith('#kanji/'));
   if(switchTab('lesson',{level,skill,id:owner?item.id:activityId(item,level,skill),fromHistory,owner,
     ...(item.delayedReview && Number.isInteger(item.reviewQuestionIndex)?{reviewTaskId:lessonQuestions(item,level,skill)[item.reviewQuestionIndex]?.task_id}:{})})===false)return;
+  globalThis.closeTeacherQuery?.();
   activeCurriculumLevel=level;
   activeCurriculumSkill=skill;
   currentLesson={item,level,skill,returnView,owner,...(returnToKanji?{returnTab:'kanji'}:{})};
@@ -798,7 +799,6 @@ function showLessonDetail(item, level, skill, fromHistory=false,owner=null) {
     ${item.externalResources?.length?`<div class="external-resources">${item.externalResources.map(r=>`<a href="${escapeHtml(r.url)}" target="_blank" rel="noopener">${escapeHtml(r.title)} ↗</a>`).join('')}</div>`:''}
     </div><div id="lesson-exercises" hidden></div><div id="lesson-completion"></div>
     <div class="lesson-footer">
-      <button type="button" class="sketch-btn-cta modal-practice-btn">Luyện với thầy Lâm</button>
       <button type="button" class="stage-btn modal-close-action">Đóng</button>
     </div>
   `;
@@ -815,13 +815,18 @@ function showLessonDetail(item, level, skill, fromHistory=false,owner=null) {
   const practicedCount=typeof practiceTaskIndices==='function'?practiceTaskIndices(item,tasks).length:tasks.length;
   const practiceLabel=item.production?'Thực hành viết':item.dictation?'Nghe và chép':guided?'Luyện từng bước':`${practicedCount} hoạt động luyện tập`;
   modes.querySelector('[data-lesson-mode=practice]').textContent=practiceLabel;
+  let lessonTutor,previousMode;
   const selectMode=mode=>{
+    if(previousMode===mode)return;
+    if(previousMode==='practice')globalThis.cancelPracticeCoach?.();
+    previousMode=mode;
+    if(mode==='practice')lessonTutor?.reset();
     body.dataset.mode=mode;
     body.querySelector('#lesson-reference').hidden=mode!=='read';
     body.querySelector('#lesson-exercises').hidden=mode!=='practice';
     body.querySelector('#lesson-completion').hidden=mode==='practice' && !body.querySelector('.practice-result') && !item.production && !item.dictation;
     modes.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.lessonMode===mode)));
-    const question=body.querySelector('.practice-session')?.dataset.teacherQuestion;
+    const question=body.querySelector('.practice-session, .production-task')?.dataset.teacherQuestion;
     globalThis.setTeacherFocus?.(mode==='practice' && question!==undefined?{kind:'question',index:Number(question)}:null);
     body.scrollTop=0;
   };
@@ -833,9 +838,14 @@ function showLessonDetail(item, level, skill, fromHistory=false,owner=null) {
   }
   selectMode(delayedReview?'practice':'read');
   if(delayedReview){modes.querySelector('[data-lesson-mode=read]').hidden=true;body.querySelector('#lesson-exercises legend,textarea,button')?.focus();}
-  else globalThis.mountLessonTeaching?.(body,item,level,skill);
+  else lessonTutor=globalThis.mountLessonTeaching?.(body,item,level,skill);
+  function selectWord(word){
+    const index=Number(word.dataset.teacherWord);
+    if(lessonTutor)lessonTutor.selectWord(index);
+    else globalThis.setTeacherFocus?.({kind:'word',index});
+  }
   body.querySelectorAll('.word-detail').forEach(word=>word.addEventListener('toggle',()=>{
-    if(word.open && word.isConnected)globalThis.setTeacherFocus?.({kind:'word',index:Number(word.dataset.teacherWord)});
+    if(word.open && word.isConnected && body.dataset.mode==='read')selectWord(word);
   }));
   const completionHost=document.getElementById('lesson-completion');
   if(tasks.length && tasks.every(task=>task.unavailable_reason))completionHost.textContent='Bài tập đang được kiểm tra lại nên chưa thể đánh dấu đã làm.';
@@ -843,26 +853,18 @@ function showLessonDetail(item, level, skill, fromHistory=false,owner=null) {
   body.querySelectorAll(".modal-tts-btn").forEach(btn => {
     btn.addEventListener("click", () => {
       const word=btn.closest('[data-teacher-word]'),example=btn.closest('[data-teacher-example]');
-      if(word)globalThis.setTeacherFocus?.({kind:'word',index:Number(word.dataset.teacherWord)});
+      if(word)selectWord(word);
       else if(example)globalThis.setTeacherFocus?.({kind:'example',index:Number(example.dataset.teacherExample)});
       const text = decodeURIComponent(btn.dataset.text);
       playGeminiTTS(text,{japaneseOnly:true,cacheAudio:true,reading:singleSpeechReading(decodeURIComponent(btn.dataset.reading || ''))});
     });
   });
 
-  const btnPractice = body.querySelector(".modal-practice-btn");
-  if (btnPractice) {
-    btnPractice.addEventListener("click", () => {
-      switchTab("classroom");
-      startReversedLesson(item,level,skill,owner);
-    });
-  }
-
   const steps=(studyPlans.get(level)||[]).flatMap(u=>u.steps);
   const current=steps.findIndex(s=>activityId(s.lesson,level,s.skill)===activityId(item,level,skill));
   if(current>=0 && steps[current+1]){
     const next=document.createElement('button');next.type='button';next.className='stage-btn';next.textContent='Bài tiếp →';
-    next.onclick=()=>openStudyStep(steps[current+1],level);body.querySelector('.modal-practice-btn').parentElement.append(next);
+    next.onclick=()=>openStudyStep(steps[current+1],level);body.querySelector('.lesson-footer').append(next);
   }
   const btnClose = body.querySelector(".modal-close-action");
   if (btnClose){btnClose.textContent=returnLabel;btnClose.addEventListener("click",returnToCourse);}
@@ -1267,6 +1269,9 @@ function setupFloatingSensei() {
   if(!popover || !sendBtn || !inputEl || !speechEl)return;
   const retryBtn=document.createElement('button');retryBtn.type='button';retryBtn.className='stage-btn';retryBtn.textContent='Thử lại';retryBtn.hidden=true;
   retryBtn.id='btn-popover-retry';speechEl.parentElement.append(retryBtn);speechEl.setAttribute('role','status');
+  const liveBtn=document.createElement('button');liveBtn.type='button';liveBtn.className='popover-tts-btn';liveBtn.textContent='Nói trực tiếp';
+  liveBtn.id='btn-popover-live';(popover.querySelector('.popover-actions-row') || speechEl.parentElement).append(liveBtn);
+  const inLesson=()=>Boolean(document.querySelector('#panel-lesson.active'));
   if(ttsBtn)ttsBtn.disabled=true;
   let generation=0,inFlight=null,failed=null;
   const scope=()=>{
@@ -1284,14 +1289,23 @@ function setupFloatingSensei() {
   }
   globalThis.invalidateTeacherQuery=invalidate;
   globalThis.closeTeacherQuery=()=>{invalidate();popover.hidden=true;};
+  liveBtn.onclick=()=>{
+    if(popover.hidden || inLesson())return;
+    globalThis.closeTeacherQuery();
+    return window.openLiveConversation?.({autoStart:true});
+  };
   function togglePopover(){
     soundEngine.playBlip();
+    if(inLesson()){
+      if(!popover.hidden)globalThis.closeTeacherQuery();
+      globalThis.openLessonTutor?.();return;
+    }
     const opening=popover.hidden;invalidate();popover.hidden=!opening;
     if(opening){speechEl.textContent='Thầy đây. Em muốn hỏi gì?';inputEl.focus();}
   }
   document.getElementById('btn-topbar-summon')?.addEventListener('click',togglePopover);
   closeBtn?.addEventListener('click',globalThis.closeTeacherQuery);
-  window.addEventListener('hashchange',invalidate);
+  window.addEventListener('hashchange',()=>{if(inLesson())globalThis.closeTeacherQuery();else invalidate();});
   window.addEventListener('keydown',event=>{
     if((event.metaKey || event.ctrlKey) && event.key.toLowerCase()==='k'){event.preventDefault();togglePopover();}
     else if(event.key==='Escape' && !popover.hidden)globalThis.closeTeacherQuery();
@@ -1426,9 +1440,7 @@ function setupEventListeners() {
   document.getElementById('btn-practice-topic-now').addEventListener('click',()=>sendMessage(`Thầy Lâm ơi, giúp em luyện ${document.getElementById('hero-topic-display').textContent}.`));
   document.getElementById('btn-change-curriculum-stage').addEventListener('click',()=>switchTab('curriculum'));
   setupMicrophoneControls();
-  const voiceButton=document.getElementById('btn-voice-input');
-  voiceButton.addEventListener('click',()=>window.openLiveConversation?.());
-
+  document.getElementById('btn-voice-input')?.addEventListener('click',()=>window.openLiveConversation?.());
   window.addEventListener('completion-changed',()=>{if(location.hash===`#curriculum/${activeCurriculumLevel}` && curriculumView==='plan')renderStudyPlan(activeCurriculumLevel);});
   document.getElementById('kaiwa-level').onchange=e=>switchTab('kaiwa',{level:e.target.value});
   document.querySelectorAll('[data-start-level]').forEach(button=>button.onclick=()=>openLevelCourse(button.dataset.startLevel));

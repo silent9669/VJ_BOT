@@ -100,19 +100,33 @@ function quick(apiFetch){
   const c=vm.createContext({crypto:webcrypto,TextEncoder,AbortController,signedInUser:{user_id:'learner'},location:{hash:'#kaiwa/N3/session/A'},apiFetch,document:d.document,window:{addEventListener:(event,fn)=>{(listeners.get(event)||listeners.set(event,[]).get(event)).push(fn);}},setTimeout:fn=>{timers.set(++nextTimer,fn);return nextTimer;},clearTimeout:id=>timers.delete(id),soundEngine:{playBlip(){},playReceive(){}},mascotMgr:{setState(){}},playGeminiTTS(){},teacherContext:()=>({screen:{route:c.location.hash.slice(1),level:'N3'},lesson:{id:'kaiwa:N3:A',level:'N3'},focus:{kind:'example',index:1}})});
   loadLearning(c);
   vm.runInContext(app.slice(app.indexOf('function setupFloatingSensei()'),app.indexOf('// 15. SETTINGS')),c);c.setupFloatingSensei();
-  return {...d,c,chip,timers,fire:event=>Promise.all((listeners.get(event)||[]).map(fn=>fn({})))};
+  return {...d,c,chip,timers,fire:(event,properties={})=>Promise.all((listeners.get(event)||[]).map(fn=>fn(properties)))};
 }
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 function focusedQuick(apiFetch){
-  const b=quick(apiFetch),panel=b.add('panel-lesson');panel.className='tab-panel active';
-  b.add('modal-lesson-title','h1',panel).textContent='Vocabulary';
-  b.add('reference','p',panel).textContent='Word A / Word B';
-  b.c.location.hash='#curriculum/N3/lesson/vocabulary/words';
-  b.c.currentLesson={level:'N3',skill:'vocabulary',item:{id:'words',items:[{id:'A'},{id:'B'}]}};
+  const b=quick(apiFetch),panel=b.add('panel-flashcards');panel.className='tab-panel active';
+  const review=b.add('flashcard-review','div',panel);
+  b.add('reference','p',review).textContent='Word A / Word B';
+  b.c.location.hash='#flashcards/N3/review/words';
+  b.c.findFeatureLesson=()=>({id:'words',items:[{id:'A'},{id:'B'}]});
   vm.runInContext(readFileSync('static/teacher-context.js','utf8'),b.c);b.c.markTeacherScreen();
   b.c.setTeacherFocus({kind:'word',index:0});
   return b;
 }
+
+test('topbar and Ctrl+K share the lesson tutor instead of opening the popover; Live remains available outside lessons',async()=>{
+  const b=quick(()=>{assert.fail('Opening a tutor must not send text');});
+  const requests=[];b.c.window.openLiveConversation=options=>requests.push(plain(options));
+  const popover=b.element('sensei-floating-popover');
+  await b.element('btn-topbar-summon').click();assert.equal(popover.hidden,false);
+  await b.element('btn-popover-live').click();assert.equal(popover.hidden,true);
+  assert.deepEqual(requests,[{autoStart:true}]);
+  const panel=b.add('panel-lesson');panel.className='tab-panel active';
+  let opened=0;b.c.openLessonTutor=()=>{opened++;};
+  await b.element('btn-topbar-summon').click();
+  await b.fire('keydown',{key:'k',ctrlKey:true,preventDefault(){}});
+  assert.equal(opened,2);assert.equal(popover.hidden,true);
+});
 
 test('quick send, Enter and chips share one in-flight owner and send lesson/focus',async()=>{
   const pending=deferred(),sent=[];const b=quick((_path,options)=>{sent.push(JSON.parse(options.body));return pending.promise;});
@@ -215,8 +229,11 @@ function lesson(globals={}){
   for(const id of ['btn-close-lesson-modal','lesson-page','modal-lesson-badge','modal-lesson-title','modal-lesson-body'])d.add(id,'div',panel);
   d.add('topbar-view-title').textContent='Bài học';
   const c=vm.createContext({document:d.document,window:{},location:{hash:''},crypto:webcrypto,TextEncoder,AbortController,AbortSignal,curriculumView:'plan',studyPlans:new Map(),currentLesson:null,activeCurriculumSkill:'grammar',activeCurriculumLevel:'N5',soundEngine:{},playGeminiTTS(){},mountCompletion(){},addFeatureLessonAction(){},renderLessonOutline(){},returnToCourse(){},openStudyStep(){},speechReading:(word)=>word,apiFetch:async()=>Response.json({}),...globals});
+  c.window=c;c.addEventListener=globals.addEventListener || (()=>{});
+  c.MutationObserver=globals.MutationObserver || class{observe(){}};
   loadLearning(c);
   vm.runInContext(readFileSync('static/practice.js','utf8'),c);
+  vm.runInContext(readFileSync('static/study-teacher.js','utf8'),c);
   vm.runInContext(app.slice(app.indexOf('function lessonExampleHtml('),app.indexOf('// 10. FLASHCARDS CONTROLLER')),c);
   vm.runInContext(readFileSync('static/teacher-context.js','utf8'),c);
   c.switchTab=(_tab,route)=>{c.rememberTeacherScreen();c.location.hash=`#curriculum/${route.level}/lesson/${route.skill}/${route.id}`;c.markTeacherScreen();return true;};
@@ -227,6 +244,42 @@ test('opening the second word binds its actual canonical position and a new less
   b.c.showLessonDetail(item,'N3','vocabulary');const word=b.document.querySelectorAll('.word-detail')[1];word.open=true;await word.dispatch('toggle');
   assert.deepEqual(JSON.parse(JSON.stringify(b.c.teacherContext().focus)),{kind:'word',index:1});assert.equal(b.c.teacherContext().lesson.id,'words');
   b.c.showLessonDetail({...item,id:'next'},'N4','vocabulary');assert.equal(b.c.teacherContext().focus,null);assert.equal(b.c.teacherContext().lesson.level,'N4');
+});
+
+test('one lesson dock switches canonical words, restores old source, cancels stale replies and hands the selected word to Live',async()=>{
+  const started=deferred(),pending=deferred(),spoken=[],liveCalls=[];let signal,returnTrigger;
+  const b=lesson({signedInUser:{user_id:'learner'},openLiveConversation:({returnFocus,...options})=>{
+    returnTrigger=returnFocus;liveCalls.push(plain(options));
+  },
+    playGeminiTTS:(text,options)=>spoken.push({text,options:plain(options)}),
+    apiFetch:async(path,options)=>{
+      const body=JSON.parse(options.body);
+      if(path==='/api/chat'){signal=options.signal;started.resolve();return pending.promise;}
+      assert.equal(path,'/api/practice/coach');assert.deepEqual(body.focus,{kind:'word',index:0});
+      return Response.json({...body,reply:'Đây là một đại từ.',fields:[{key:'word:vi',source:'tôi',text:'người đang nói'}]});
+    }});
+  b.c.showLessonDetail({id:'words',title:'Từ vựng',items:[{jp:'私',vi:'tôi'},{jp:'先生',vi:'giáo viên'}]},'N3','vocabulary');
+  const words=b.document.querySelectorAll('.word-detail'),panel=b.document.querySelector('#lesson-reference .study-teacher');
+  assert.equal(b.document.querySelectorAll('#lesson-reference .study-teacher').length,1);
+  assert.equal(b.document.querySelector('.modal-practice-btn'),null);
+  await words[0].querySelector('summary').click();await words[0].querySelector('.word-teacher-button').click();
+  assert.equal(panel.querySelector('textarea').focused,true);
+  await panel.querySelector('.study-teacher-teach').click();
+  assert.equal(words[0].querySelectorAll('.word-answer p')[1].textContent,'người đang nói');
+  await panel.querySelector('.study-teacher-message button').click();
+  assert.deepEqual(spoken,[{text:'Đây là một đại từ.',options:{lesson:{id:'words',level:'N3'},focus:{kind:'word',index:0},
+    view:'checks',task:null,mode:'bilingual',privateAudio:true}}]);
+  panel.querySelector('textarea').value='Em hỏi thêm về từ này.';
+  const requesting=panel.querySelector('form').dispatch('submit');await started.promise;
+  await words[1].querySelector('summary').click();await words[1].querySelector('.word-teacher-button').click();
+  assert.equal(signal.aborted,true);
+  assert.equal(words[0].querySelectorAll('.word-answer p')[1].textContent,'tôi');
+  pending.resolve(Response.json({reply:'LATE REPLY'}));await requesting;
+  assert.doesNotMatch(panel.textContent,/LATE REPLY/);assert.equal(panel.querySelector('textarea').value,'');
+  assert.equal(panel.querySelector('.study-teacher-title').textContent,'先生');
+  await panel.querySelector('[data-lesson-live]').click();
+  assert.deepEqual(liveCalls,[{lesson:{id:'words',level:'N3'},focus:{kind:'word',index:1},view:'checks',task:null,title:'先生',autoStart:true}]);
+  assert.equal(returnTrigger,panel.querySelector('.study-teacher-toggle'));
 });
 test('dictation requires an attempt before reveal and saves the actual text as self-report, never correctness',async()=>{
   const b=lesson(),sent=[],revealing=deferred(),started=deferred();
@@ -283,7 +336,9 @@ test('classroom chip clicks send explicit pedagogical intents',async()=>{
 
 test('SRS ordering retains canonical word identity without capturing either flashcard face',async()=>{
   const b=lesson(),panel=b.element('panel-lesson');panel.id='panel-flashcards';
-  const review=b.add('flashcard-review','div',panel),card=b.add('flashcard-card','div',review);
+  const review=b.add('flashcard-review','div',panel),stage=b.add('flashcard-stage','div',review);
+  stage.className='flashcard-stage';
+  const card=b.add('flashcard-card','div',stage);
   card.innerHTML='<div class="card-face card-front"><p id="fc-front-text"></p><p id="fc-reading-text"></p></div><div class="card-face card-back"><span id="fc-back-label"></span><button id="btn-fc-audio-back"></button><p id="fc-back-meaning"></p><div class="card-example-box"><p id="fc-example-jp"></p><p id="fc-example-vi"></p></div></div>';
   for(const id of ['fc-counter','fc-badge-lvl','fc-btn-prev','fc-btn-next'])b.add(id,'div',review);
   b.add('fc-face-status','span',review);b.c.soundEngine.playFlip=()=>{};
@@ -458,9 +513,9 @@ test('managed administrator practice preserves canonical grading without reading
   b.c.showLessonDetail({id:'practice',title:'Bài tập',drills:questions},'N3','grammar');
   await b.document.querySelector('[data-lesson-mode=practice]').click();
   const help=b.document.querySelector('.practice-coach');
-  await help.querySelector('button').click();assert.equal(events.length,0,'collapsed help cannot start a request');
-  await help.querySelector('summary').click();assert.equal(help.open,true);
-  await help.querySelector('button').click();
+  await help.querySelector('.practice-coach-action').click();assert.equal(events.length,0,'collapsed help cannot start a request');
+  await help.querySelector('.study-teacher-toggle').click();assert.equal(help.querySelector('.study-teacher-content').hidden,false);
+  await help.querySelector('.practice-coach-action').click();
   assert.equal(sent[0].action,'hint');assert.equal(sent[0].item_id,'q0');assert.equal(sent[0].question_index,0);
   assert.equal(Object.hasOwn(sent[0],'answer_index'),false);
   assert.deepEqual(events.map(entry=>[entry.path,entry.body.event || entry.body.action]),
@@ -470,7 +525,7 @@ test('managed administrator practice preserves canonical grading without reading
   await b.document.querySelectorAll('.practice-options input')[1].dispatch('change');
   await b.document.querySelector('.practice-session .practice-primary').click();
   const feedbackHelp=b.document.querySelector('.practice-coach');
-  await feedbackHelp.querySelector('summary').click();await feedbackHelp.querySelector('button').click();
+  await feedbackHelp.querySelector('.study-teacher-toggle').click();await feedbackHelp.querySelector('.practice-coach-action').click();
   assert.equal(sent[1].answer_index,1);assert.equal(sent[1].action,'feedback');
   assert.deepEqual(events.map(entry=>entry.body.event || entry.body.action),['assist','hint','answer','assist','feedback']);
   assert.equal(events[2].body.answer_index,1);assert.equal(events[2].body.attempt_id,events[0].body.attempt_id);
@@ -490,15 +545,15 @@ test('submitting an answer cancels its old hint and rejects a late response with
   };
   b.c.showLessonDetail({id:'practice',title:'Bài tập',drills:[taskFixture()]},'N3','grammar');
   await b.document.querySelector('[data-lesson-mode=practice]').click();
-  const help=b.document.querySelector('.practice-coach');await help.querySelector('summary').click();
-  const hint=help.querySelector('button').click();
+  const help=b.document.querySelector('.practice-coach');await help.querySelector('.study-teacher-toggle').click();
+  const hint=help.querySelector('.practice-coach-action').click();
   await Promise.race([started.promise,hint]);assert.ok(request,'the disclosed hint must reach the coach request');
   assert.equal(request.action,'hint');assert.equal(signal.aborted,false);
   await b.document.querySelector('.practice-options input').dispatch('change');
   await b.document.querySelector('.practice-session .practice-primary').click();
   assert.equal(signal.aborted,true);
   pending.resolve(Response.json({reply:'Old hint must not appear',item_id:'q0',action:'hint',task:request.task}));await hint;
-  assert.equal(b.document.querySelector('.practice-coach-reply').textContent,'');
+  assert.equal(b.document.querySelector('.practice-coach-reply'),null);
   assert.equal(b.document.querySelector('.practice-session .practice-primary').disabled,false);
 });
 
@@ -514,22 +569,23 @@ test('role changes clear pending and completed coaching while unrelated voice ch
   };
   b.c.showLessonDetail({id:'practice',title:'Bài tập',drills:[taskFixture()]},'N3','grammar');
   await b.document.querySelector('[data-lesson-mode=practice]').click();
-  const help=b.document.querySelector('.practice-coach');await help.querySelector('summary').click();
-  const button=help.querySelector('button'),output=help.querySelector('.practice-coach-reply');
+  const help=b.document.querySelector('.practice-coach');await help.querySelector('.study-teacher-toggle').click();
+  const button=help.querySelector('.practice-coach-action'),output=()=>help.querySelector('.practice-coach-reply');
   const hint=button.click();
   await Promise.race([started.promise,hint]);assert.ok(request,'the disclosed hint must reach the coach request');
   assert.equal(request.action,'hint');
   listeners.get('vjbot-voice-changed')();
   assert.equal(signal.aborted,false);assert.equal(button.disabled,true);
   b.c.signedInUser.is_admin=true;listeners.get('vjbot-voice-changed')();
-  assert.equal(signal.aborted,true);assert.equal(output.hidden,true);
-  assert.equal(output.textContent,'');assert.equal(button.disabled,false);
+  assert.equal(signal.aborted,true);assert.equal(output(),null);assert.equal(button.disabled,false);
   pending.resolve(Response.json({reply:'Phản hồi quyền cũ.',item_id:'q0',action:'hint',task:request.task}));await hint;
-  assert.equal(output.textContent,'');
-  held=false;await button.click();assert.equal(output.textContent,'Gợi ý theo quyền hiện tại.');
+  assert.equal(output(),null);
+  held=false;await help.querySelector('.study-teacher-toggle').click();await button.click();
+  assert.equal(output().textContent,'Gợi ý theo quyền hiện tại.');
   b.c.signedInUser.is_admin=false;listeners.get('vjbot-voice-changed')();
-  assert.equal(output.hidden,true);assert.equal(output.textContent,'');
-  await button.click();assert.equal(output.textContent,'Gợi ý theo quyền hiện tại.');
+  assert.equal(output(),null);
+  await help.querySelector('.study-teacher-toggle').click();await button.click();
+  assert.equal(output().textContent,'Gợi ý theo quyền hiện tại.');
 });
 
 test('practice keeps passage, marked target and duplicate numbered parts without revealing the rationale before an attempt',async()=>{
@@ -610,6 +666,11 @@ test('standalone writing saves raw text without a fabricated self-rating or obje
   b.c.showLessonDetail({id:'writing',title:'書く',production:{prompt:'自己紹介を書いてください。',criteria:['名前を書く'],model:'SOURCE MODEL'}},'N3','production');
   await b.document.querySelector('[data-lesson-mode=practice]').click();
   const section=b.document.querySelector('.production-task'),input=section.querySelector('textarea');
+  assert.deepEqual(plain(b.c.teacherContext().focus),{kind:'question',index:0});
+  assert.equal(b.c.openLessonTutor(),true);
+  assert.equal(section.querySelector('.study-teacher-compose textarea').focused,true);
+  assert.equal(b.document.querySelector('#lesson-reference .study-teacher-content').hidden,true);
+  assert.equal(sent.length,0,'opening the focused practice dock does not record assistance');
   assert.equal(section.querySelector('.production-model').hidden,true);
   assert.equal(section.querySelector('.task-writing-criteria').hidden,false);
   input.value='  私はランです。  ';
@@ -799,7 +860,7 @@ test('saved open writing automatically requests feedback bound to its actual att
   await b.document.querySelector('.practice-session .practice-primary').click();
   const coaching=await started.promise,answer=sent.find(x=>x.body.event==='answer').body;
   assert.equal(sent.filter(x=>x.path==='/api/practice/coach').length,1);
-  assert.equal(b.document.querySelector('.practice-coach').open,true);
+  assert.equal(b.document.querySelector('.practice-coach .study-teacher-content').hidden,false);
   feedback.resolve(Response.json({reply:'Ý nghĩa: em đã mời bạn nấu ăn. Cấu trúc: lời mời lịch sự. Chính tả: không có điều cần sửa.',task:coaching.task,item_id:'open',action:'feedback',source_correct:null,assessment:{comparison:'unassessed'}}));
   await new Promise(setImmediate);
   assert.match(b.document.querySelector('.practice-coach-reply').textContent,/nấu ăn/);
@@ -816,7 +877,7 @@ test('switching accounts invalidates the whole mounted exchange before a new acc
     {task_key:'accept',mode:'writing',q:'Tiếp lời.',objective:'communication',exchange:{group:'cycle',stage:'accept',prior_task_ids:['invite']}}
   ]},'N5','grammar');
   await b.document.querySelector('[data-lesson-mode=practice]').click();
-  const input=b.document.querySelector('textarea');input.value='PRIVATE ACCOUNT A INVITATION';await input.dispatch('input');await b.document.querySelector('.practice-session .practice-primary').click();
+  const input=b.document.querySelector('.practice-options textarea');input.value='PRIVATE ACCOUNT A INVITATION';await input.dispatch('input');await b.document.querySelector('.practice-session .practice-primary').click();
   b.c.signedInUser={user_id:'B'};
   for(const handler of listeners.get('vjbot-account-ready')||[])handler({});
   assert.doesNotMatch(b.document.querySelector('.practice-session').textContent,/PRIVATE ACCOUNT A/);
@@ -847,12 +908,12 @@ test('generic production continuation reuses actual raw learner text without pre
     {task_key:'revise',mode:'writing',q:'Kiểm tra hạn trong chính câu đã viết; giữ hoặc sửa có lý do.',criteria:['Dựa trên câu thật.'],exchange:{group:'handover',stage:'revise',prior_task_ids:['produce']}}
   ]},'N3','grammar');
   await b.document.querySelector('[data-lesson-mode=practice]').click();
-  const raw='  水曜日までに資料を送ります。  ',input=b.document.querySelector('textarea');
+  const raw='  水曜日までに資料を送ります。  ',input=b.document.querySelector('.practice-options textarea');
   input.value=raw;await input.dispatch('input');await b.document.querySelector('.practice-session .practice-primary').click();
   await b.document.querySelector('.practice-session .practice-primary').click();
   const section=b.document.querySelector('.practice-session');
   assert.doesNotMatch(section.textContent,/Lời mời|Đáp án nguồn/);
-  assert.ok(section.textContent.includes(raw));assert.equal(section.querySelector('textarea').value,'');
+  assert.ok(section.textContent.includes(raw));assert.equal(section.querySelector('.practice-options textarea').value,'');
   assert.equal(sent[0].response_text,raw);
 });
 
@@ -955,25 +1016,27 @@ test('lesson teaching reformats both AI and original formulas and restores them 
       return Response.json({action:'teach',lesson:body.lesson,focus:body.focus,view:body.view,reply:'Dùng để nhờ người khác làm một việc.',
         fields:[{key:'formula',source:formula,text:translated}]});
     }});
-  b.c.window=b.c;
-  vm.runInContext(readFileSync('static/study-teacher.js','utf8'),b.c);
   b.c.showLessonDetail({id:'formula-lesson',title:'Nhờ giúp đỡ',formula},'N5','grammar');
   const raw=b.document.querySelector('.lesson-formula code'),layout=b.document.querySelector('.grammar-layout');
   const panel=b.document.querySelector('#lesson-reference .study-teacher');
-  await panel.querySelector('.study-teacher-button').click();
+  await panel.querySelector('.study-teacher-toggle').click();await panel.querySelector('.study-teacher-teach').click();
   assert.equal(raw.textContent,translated);assert.equal(layout.querySelectorAll('.grammar-plus').length,1);
-  const compare=panel.querySelectorAll('.study-teacher-button')[1];
+  const compare=panel.querySelector('.study-teacher-compare');
   await compare.click();assert.equal(raw.textContent,formula);assert.equal(layout.querySelectorAll('.grammar-plus').length,2);
   await compare.click();assert.equal(raw.textContent,translated);assert.equal(layout.querySelectorAll('.grammar-plus').length,1);
   b.c.signedInUser={user_id:'second',is_admin:true};mutate();
   assert.equal(raw.textContent,formula);assert.equal(layout.querySelectorAll('.grammar-plus').length,2);
-  assert.equal(panel.querySelector('.study-teacher-reply').hidden,true);
+  assert.equal(panel.querySelector('.study-teacher-reply'),null);
 });
 
 test('AI presentation cannot expose answer feedback before a successful save receipt',async()=>{
   let teaching;
-  const b=lesson({mountStudyTeacher:(_section,options)=>{teaching=options;},
-    studyTarget:(key,element,source)=>({key,element,source}),apiFetch:async()=>Response.json({detail:'Save unavailable'},{status:503})});
+  const b=lesson({apiFetch:async()=>Response.json({detail:'Save unavailable'},{status:503})});
+  const mount=b.c.mountLessonTutor;
+  b.c.mountLessonTutor=(host,options)=>{
+    if(options.coach)teaching=options;
+    return mount(host,options);
+  };
   b.c.showLessonDetail({id:'save-first',title:'Luyện tập',drills:[{q:'選んでください。',opts:['A','B'],answer_index:1,explanation:'PRIVATE UNTIL SAVE'}]},'N5','grammar');
   await b.document.querySelector('[data-lesson-mode=practice]').click();
   const section=b.document.querySelector('.practice-session');
@@ -1026,8 +1089,6 @@ test('exam previews show one target cue and one numbered part list without chang
 
 test('one optional practice help area preserves hints, presentation restoration and saved-answer feedback',async()=>{
   const sent=[],b=lesson({signedInUser:{user_id:'learner',is_admin:true}});
-  b.c.window=b.c;b.c.addEventListener=()=>{};b.c.MutationObserver=class{observe(){}};
-  vm.runInContext(readFileSync('static/study-teacher.js','utf8'),b.c);
   b.c.apiFetch=async(path,options)=>{
     const body=JSON.parse(options.body);sent.push({path,body});
     if(path==='/api/progress/record')return Response.json({task:body.task});
@@ -1039,18 +1100,20 @@ test('one optional practice help area preserves hints, presentation restoration 
   b.c.showLessonDetail({id:'combined-help',title:'Luyện',drills:[{q:'選んでください。',opts:['FIRST','SECOND'],answer_index:1,item_id:'combined-q'}]},'N5','grammar');
   await b.document.querySelector('[data-lesson-mode=practice]').click();
   let area=b.document.querySelector('.practice-coach');
-  assert.equal(area.tagName,'DETAILS');assert.equal(Boolean(area.open),false);
+  assert.equal(area.querySelector('.study-teacher-content').hidden,true);
   assert.equal(b.document.querySelectorAll('.practice-session .practice-coach').length,1);
-  area.open=true;await area.querySelector('button').click();
+  await area.querySelector('.study-teacher-toggle').click();await area.querySelector('.practice-coach-action').click();
   assert.equal(area.querySelector('.practice-coach-reply').textContent,'Một gợi ý.');
-  const teaching=area.querySelector('.practice-teaching');teaching.open=true;
-  await teaching.querySelector('.study-teacher-button').click();
+  assert.equal(area.querySelector('details'),null);
+  assert.equal(area.querySelector('.study-teacher-compose').closest('.study-teacher-content').hidden,false);
+  await area.querySelector('.study-teacher-teach').click();
   assert.equal(b.document.querySelectorAll('.practice-option')[0].textContent,'1Một');
   await b.document.querySelector('.practice-options input').dispatch('change');
   await b.document.querySelector('.practice-session .practice-primary').click();
   assert.deepEqual(b.document.querySelectorAll('.practice-option').map(x=>x.children[2].textContent),['FIRST','SECOND']);
   assert.equal(b.document.querySelector('.practice-feedback').hidden,true);
-  area=b.document.querySelector('.practice-coach');area.open=true;await area.querySelector('button').click();
+  area=b.document.querySelector('.practice-coach');
+  await area.querySelector('.study-teacher-toggle').click();await area.querySelector('.practice-coach-action').click();
   assert.equal(area.querySelector('.practice-coach-reply').textContent,'Xem lại cách chọn.');
   assert.deepEqual(sent.filter(x=>x.path==='/api/practice/coach').map(x=>x.body.action),['hint','teach','feedback']);
   assert.equal(sent.find(x=>x.body.event==='answer').body.answer_index,0);
@@ -1173,7 +1236,7 @@ test('writing waits for answer persistence, surfaces AI failure once and retries
   saved=true;await action.click();await firstCoach.promise;await new Promise(setImmediate);
   assert.equal(calls,1);assert.match(b.document.querySelector('.practice-coach .study-teacher-status').textContent,/Assessment unavailable/);
   assert.equal(b.document.querySelector('.practice-feedback').dataset.correct,'unknown');assert.equal(action.disabled,false);
-  const coach=b.document.querySelector('.practice-coach button');assert.equal(coach.disabled,false);
+  const coach=b.document.querySelector('.practice-coach-action');assert.equal(coach.disabled,false);
   await coach.click();assert.equal(calls,2);assert.match(b.document.querySelector('.practice-coach-reply').textContent,/đúng nghề/);
   const requests=sent.filter(entry=>entry.path==='/api/practice/coach').map(entry=>entry.body);
   assert.equal(requests[0].response_text,'  教師をしています。  ');assert.deepEqual(requests[0],requests[1]);

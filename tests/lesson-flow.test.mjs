@@ -87,9 +87,10 @@ test('returning from lesson chat preserves feature route for reload',async()=>{
   vm.runInContext(app.slice(app.indexOf('async function startReversedLesson(')),c);
   const host={replaceChildren(){},append(...children){this.children=children;}};
   c.document={getElementById:()=>host,createElement:()=>({})};
-  c.mountCompletion=()=>{};c.sendMessage=()=>{};c.restartTutorConversation=()=>{};c.updateHeroTopic=()=>{};
+  const starts=[];c.mountCompletion=()=>{};c.sendMessage=(message,speak,options)=>starts.push({message,speak,intent:options.intent});
+  c.restartTutorConversation=()=>{};c.updateHeroTopic=()=>{};
   c.sendingMessage=false;c.clearingChat=false;c.chatHistoryLoading=false;c.failedChatMessage=null;c.chatHistoryReady=true;
-  c.loadChatHistory=async()=>{};
+  c.loadChatHistory=async()=>0;
   let destination;
   c.showLessonDetail=(item,level,skill,fromHistory,owner)=>{destination=c.appRouteHash('lesson',{id:item.id,level,skill,owner});};
   for(const owner of ['flashcards','kaiwa','quiz']){
@@ -98,6 +99,8 @@ test('returning from lesson chat preserves feature route for reload',async()=>{
     const route=c.parseAppRoute(destination);
     assert.equal(route.owner,owner);assert.equal(c.findFeatureLesson(owner,route.level,route.id).id,item.id);
   }
+  assert.equal(starts.length,3);
+  assert.ok(starts.every(turn=>turn.message==='Thầy hỏi em về bài này nhé.' && !turn.speak && turn.intent==='start'));
 });
 
 test('writing lessons remain resolvable while the roadmap only contains theory, vocabulary and grammar',async()=>{

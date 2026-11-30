@@ -159,6 +159,32 @@ test('ElevenLabs accepts Japanese, Vietnamese and mixed speech without forwardin
   assert.equal(calls.length,samples.length);
 });
 
+test('only valid low-confidence ElevenLabs auto detections can keep supported-script text with no mapped language',async t=>{
+  const {send}=await fixture(t);
+  const rows=[
+    ['auto',{language_code:'eng',language_probability:0.64,text:' Em muốn luyện tập. '},true],
+    ['auto',{language_code:'zho',language_probability:0,text:' はい。 '},true],
+    ['auto',{language_code:'eng',language_probability:0.5,text:'は với が'},true],
+    ['auto',{language_code:'eng',language_probability:0.5,text:'Is anybody there?'},false],
+    ['auto',{language_code:'eng',language_probability:0.5,text:'ramen'},true],
+    ['auto',{language_code:'eng',language_probability:0.65,text:'Em muốn luyện tập.'},false],
+    ['auto',{language_code:'eng',language_probability:'0.6',text:'Em muốn luyện tập.'},false],
+    ['auto',{language_code:'eng',language_probability:-0.1,text:'Em muốn luyện tập.'},false],
+    ['auto',{language_code:'kor',language_probability:0.3,text:'안녕하세요'},false],
+    ['auto',{language_code:'eng',language_probability:0.3,text:'…123!'},false],
+    ['ja',{language_code:'eng',language_probability:0.3,text:'はい。'},false]
+  ];
+  const calls=intercept(t,n=>Response.json(rows[n-1][1]));
+  for(const [language,row,accepted] of rows) {
+    const response=await send({...audio,stt_routing:local('elevenlabs'),language});
+    if(accepted) {
+      assert.equal(response.status,200);
+      assert.deepEqual(await response.json(),{text:row.text.trim(),language:null,language_probability:row.language_probability});
+    } else await reject(response,422,'stt_language_unsupported');
+  }
+  assert.equal(calls.length,rows.length);
+});
+
 test('explicit Scribe language pins a single hint and refuses mismatches without retrying',async t => {
   const {send}=await fixture(t);
   const rows=[
