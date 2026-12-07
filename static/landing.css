@@ -15,7 +15,7 @@ body[data-page=landing] .app-shell{display:block}
   overflow-x:clip;
 }
 #panel-landing .public-nav{
-  position:sticky;top:0;z-index:30;width:100%;box-sizing:border-box;margin:0;
+  position:sticky;top:0;z-index:30;width:100%;box-sizing:border-box;margin:0 auto;
   display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:18px;
   padding:13px clamp(16px,4vw,44px);border-bottom:2px solid var(--border-dark);
   background:color-mix(in srgb,var(--paper-card) 91%,transparent);
