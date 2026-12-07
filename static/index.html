@@ -300,10 +300,6 @@
                 <button type="button" class="rec-action-btn" id="btn-rec-action">Luyện ngay</button>
               </div>
 
-              <div class="classroom-modes" role="group" aria-label="Cách trò chuyện với thầy">
-                <button type="button" class="stage-btn" data-chat-mode="text" aria-pressed="true" aria-controls="classroom-text">Nhắn tin</button>
-                <button type="button" class="stage-btn" data-chat-mode="live" aria-pressed="false" aria-controls="classroom-voice" id="btn-voice-input">Nói trực tiếp</button>
-              </div>
               <!-- Chat Stage Header -->
               <div class="chat-header">
                 <div class="chat-header-left">
@@ -312,6 +308,10 @@
                     <h1 class="chat-title">Thầy Lâm</h1><span id="chat-connection-status" role="status"></span>
 
                   </div>
+                </div>
+                <div class="classroom-modes classroom-mode-bar" role="group" aria-label="Cách trò chuyện với thầy" data-sakuga-off="true">
+                  <button type="button" class="stage-btn" data-chat-mode="text" aria-pressed="true" aria-controls="classroom-text">Nhắn tin</button>
+                  <button type="button" class="stage-btn" data-chat-mode="live" aria-pressed="false" aria-controls="classroom-voice" id="btn-voice-input">Nói trực tiếp</button>
                 </div>
                 <div class="chat-header-actions">
 
@@ -322,30 +322,38 @@
                 </div>
               </div>
 
-              <section id="classroom-voice" class="classroom-voice" hidden aria-label="Trò chuyện trực tiếp với thầy Lâm">
+              <section id="classroom-voice" class="classroom-voice" hidden aria-label="Trò chuyện trực tiếp với thầy Lâm" data-sakuga-off="true" data-active="false" data-phase="idle" data-readiness-state="idle">
                 <header class="live-heading"><span id="live-duration">00:00</span><label class="teacher-volume">Âm lượng thầy <input type="range" id="live-volume" min="70" max="150" step="5" value="100" aria-label="Âm lượng giọng thầy trong Live"><output id="live-volume-value" for="live-volume">100%</output></label></header>
                 <div id="live-lesson-context" class="live-lesson-context" hidden>
                   <strong id="live-lesson-title"></strong><button type="button" class="stage-btn" id="live-lesson-back">Về bài học</button><button type="button" class="stage-btn" id="live-lesson-general">Chuyển sang hỏi chung</button>
                 </div>
-                <div id="live-stage" class="live-stage" data-active="false"><div class="live-orb"><img src="assets/lam/pixel/display/south.png" width="88" height="156" alt="Thầy Lâm"></div><div class="live-id"><h2>Hội thoại trực tiếp</h2><p id="live-model-name">Tiếng Nhật</p></div><canvas id="live-wave" width="640" height="96" role="img" aria-label="Mức âm thanh micro và giọng thầy"></canvas></div>
+                <div id="live-stage" class="live-stage" data-active="false" data-phase="idle"><div class="live-orb-wrap"><div class="live-orb"><img src="assets/lam/pixel/display/south.png" width="88" height="156" alt="Thầy Lâm"></div></div><div class="live-id"><h2>Hội thoại trực tiếp</h2><p id="live-model-name">Tiếng Nhật</p></div><canvas id="live-wave" width="640" height="96" role="img" aria-label="Mức âm thanh micro và giọng thầy"></canvas></div>
                 <div id="live-transcript" class="live-transcript" data-empty="true" role="log" aria-live="off" aria-label="Hội thoại theo mốc thời gian xấp xỉ"></div>
-                <div id="live-commands" class="live-commands" role="group" aria-label="Lệnh nhanh với thầy" hidden>
-                  <button type="button" data-command="hint" disabled>Gợi ý</button><button type="button" data-command="repeat" disabled>Nhắc lại</button><button type="button" data-command="slower" disabled>Nói chậm</button><button type="button" data-command="situation" disabled>Tình huống</button><button type="button" data-command="check" disabled>Sửa câu</button><button type="button" data-command="explain" disabled>Tự giải thích</button><button type="button" data-command="summary" disabled>Tóm tắt</button>
-                </div>
                 <audio id="live-audio" autoplay playsinline aria-label="Giọng nói AI của thầy Lâm"></audio>
-                <p class="ai-field-hint" id="live-privacy">Giọng thầy là giọng AI. Khi em bắt đầu, micro gửi âm thanh đến nhà cung cấp của kết nối trò chuyện đã chọn. Mỗi cuộc trò chuyện tối đa 10 phút.</p>
-                <details class="lesson-disclosure"><summary>Về bản chép lời</summary><p>Bản chép lời chỉ ở trang này, không lưu vào lịch sử hay tiến độ.</p></details>
-                <p id="live-status" role="status" tabindex="-1">Micro chỉ bật khi em bắt đầu hội thoại hoặc bấm để nói.</p>
-                <ul id="live-readiness" class="live-readiness" aria-label="Kiểm tra kết nối"><li id="live-ready-chat">Trò chuyện: chờ kiểm tra</li><li id="live-ready-voice">Giọng thầy: chờ kiểm tra</li><li id="live-ready-stt">Chép lời: chờ kiểm tra</li></ul>
-                <div id="live-recovery" class="live-recovery" hidden>
-                  <button type="button" class="stage-btn" id="live-settings-sound">Cài đặt âm thanh</button><button type="button" class="stage-btn" id="live-settings-chat">Chọn kết nối trò chuyện</button>
-                  <button type="button" class="stage-btn" id="live-use-voice-stt" hidden>Dùng kết nối giọng nói để chép lời</button>
-                  <button type="button" class="stage-btn" id="live-use-browser-vi" hidden>Chép lời bằng trình duyệt · Tiếng Việt</button>
-                  <button type="button" class="stage-btn" id="live-use-browser-ja" hidden>Chép lời bằng trình duyệt · Tiếng Nhật</button>
-                </div>
-                <div class="live-controls"><button type="button" class="public-cta" id="live-start" aria-describedby="live-privacy">Bắt đầu nói</button><button type="button" class="stage-btn" id="live-play-audio" hidden>Bật âm thanh</button><button type="button" class="stage-btn" id="live-mute" aria-pressed="false" hidden disabled>Tắt micro</button><button type="button" class="stage-btn" id="live-end" hidden disabled>Kết thúc</button>
-                  <select id="live-turn-mode" aria-label="Cách thu micro trong phiên" hidden><option value="vad">Tự động nghe</option><option value="ptt">Bấm để nói</option></select>
-                  <button type="button" class="stage-btn" id="live-talk" aria-pressed="false" hidden>Bấm để nói</button>
+                <div class="live-dock">
+                  <div id="live-commands" class="live-commands" role="group" aria-label="Lệnh nhanh với thầy" hidden>
+                    <button type="button" data-command="hint" disabled>Gợi ý</button><button type="button" data-command="repeat" disabled>Nhắc lại</button><button type="button" data-command="slower" disabled>Nói chậm</button><button type="button" data-command="situation" disabled>Tình huống</button><button type="button" data-command="check" disabled>Sửa câu</button><button type="button" data-command="explain" disabled>Tự giải thích</button><button type="button" data-command="summary" disabled>Tóm tắt</button>
+                  </div>
+                  <div class="live-status-strip">
+                    <span class="live-status-dot" aria-hidden="true"></span>
+                    <p id="live-status" role="status" tabindex="-1">Micro chỉ bật khi em bắt đầu hội thoại hoặc bấm để nói.</p>
+                    <button type="button" class="live-info-toggle" id="live-info-toggle" aria-expanded="false" aria-controls="live-info-panel"><span class="live-ready-dot" aria-hidden="true"></span><span id="live-ready-summary">Chi tiết</span><svg class="live-info-chevron" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10l4-4 4 4"/></svg></button>
+                  </div>
+                  <div id="live-info-panel" class="live-info-panel" data-open="false" inert role="region" aria-label="Thông tin kết nối và quyền riêng tư">
+                    <ul id="live-readiness" class="live-readiness" aria-label="Kiểm tra kết nối"><li id="live-ready-chat" data-state="pending">Trò chuyện: chờ kiểm tra</li><li id="live-ready-voice" data-state="pending">Giọng thầy: chờ kiểm tra</li><li id="live-ready-stt" data-state="pending">Chép lời: chờ kiểm tra</li></ul>
+                    <p class="ai-field-hint" id="live-privacy">Giọng thầy là giọng AI. Khi em bắt đầu, micro gửi âm thanh đến nhà cung cấp của kết nối trò chuyện đã chọn. Mỗi cuộc trò chuyện tối đa 10 phút.</p>
+                    <details class="lesson-disclosure"><summary>Về bản chép lời</summary><p>Bản chép lời chỉ ở trang này, không lưu vào lịch sử hay tiến độ.</p></details>
+                  </div>
+                  <div id="live-recovery" class="live-recovery" hidden>
+                    <button type="button" class="stage-btn" id="live-settings-sound">Cài đặt âm thanh</button><button type="button" class="stage-btn" id="live-settings-chat">Chọn kết nối trò chuyện</button>
+                    <button type="button" class="stage-btn" id="live-use-voice-stt" hidden>Dùng kết nối giọng nói để chép lời</button>
+                    <button type="button" class="stage-btn" id="live-use-browser-vi" hidden>Chép lời bằng trình duyệt · Tiếng Việt</button>
+                    <button type="button" class="stage-btn" id="live-use-browser-ja" hidden>Chép lời bằng trình duyệt · Tiếng Nhật</button>
+                  </div>
+                  <div class="live-controls"><button type="button" class="public-cta" id="live-start" aria-describedby="live-privacy">Bắt đầu nói</button><button type="button" class="stage-btn" id="live-play-audio" hidden>Bật âm thanh</button><button type="button" class="stage-btn" id="live-mute" aria-pressed="false" hidden disabled>Tắt micro</button><button type="button" class="stage-btn" id="live-end" hidden disabled>Kết thúc</button>
+                    <select id="live-turn-mode" aria-label="Cách thu micro trong phiên" hidden><option value="vad">Tự động nghe</option><option value="ptt">Bấm để nói</option></select>
+                    <button type="button" class="stage-btn" id="live-talk" aria-pressed="false" hidden>Bấm để nói</button>
+                  </div>
                 </div>
               </section>
               <div id="classroom-text" class="classroom-text">

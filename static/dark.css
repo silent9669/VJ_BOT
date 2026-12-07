@@ -6,6 +6,7 @@
   --line: #2f3431; --border-dark: #3c423e;
   --accent: #7cc79a; --accent-hover: #9bd8b2; --study-accent: #7cc79a; --practice-green: #7cc79a; --practice-line: #2f3431;
   --ok: #7cc79a; --ok-bg: #1d3326; --warn: #ff8a80; --warn-bg: #3a1f1d;
+  --live-teacher: #79d29c; --live-you: #56d4a8; --live-connecting: #f0b865; --live-muted: #8ea396; --live-danger: #e5484d;
   --glass: rgba(30, 33, 31, .66); --glass-strong: rgba(30, 33, 31, .9); --glass-hair: rgba(255, 255, 255, .13);
   --glass-rim: inset 0 .5px 0 rgba(255, 255, 255, .12), inset 0 -.5px 0 rgba(0, 0, 0, .3);
   --glass-lift: 0 10px 34px rgba(0, 0, 0, .55), 0 1px 3px rgba(0, 0, 0, .4);
@@ -18,7 +19,20 @@
 :root[data-theme=dark] .chat-send-btn { background: var(--accent) !important; color: #0e1511 !important; }
 :root[data-theme=dark] .mobile-bottom-item.active { background: rgba(124, 199, 154, .16) !important; }
 :root[data-theme=dark] .sidebar-nav-item.active, :root[data-theme=dark] #app-sidebar .sidebar-nav-item.active { background: rgba(124, 199, 154, .16) !important; }
-:root[data-theme=dark] .live-orb { background: radial-gradient(circle at 35% 30%, #3a403c, color-mix(in srgb, currentColor 22%, #1b1e1c) 70%); }
+:root[data-theme=dark] #panel-classroom .live-orb { background: radial-gradient(circle at 35% 25%, #2f3b34, color-mix(in srgb, var(--live-phase-color, var(--accent)) 20%, #1a241e) 76%); }
+:root[data-theme=dark] #panel-classroom #classroom-voice { --ink: #edf6ee; --muted: #a9beb0; --pencil: #d3e2d8; }
+:root[data-theme=dark] #panel-classroom .classroom-mode-bar { background: #161d19; border-color: #2d3932; }
+:root[data-theme=dark] #panel-classroom .classroom-mode-bar .stage-btn[aria-pressed="true"] { background: #27322c !important; color: #edf6ee !important; box-shadow: 0 1px 3px rgba(0, 0, 0, .35), 0 0 0 1px rgba(255, 255, 255, .1) !important; }
+:root[data-theme=dark] #panel-classroom #live-stage { background: radial-gradient(120% 100% at 15% 0%, color-mix(in srgb, var(--live-phase-color) 16%, transparent), transparent 65%), #1e2722; }
+:root[data-theme=dark] #panel-classroom #live-transcript { background: #141a17; border-color: #29332d; }
+:root[data-theme=dark] #panel-classroom .live-turn.assistant { background: #202723; border-color: #303a34; }
+:root[data-theme=dark] #panel-classroom .live-turn.user { background: color-mix(in srgb, var(--accent) 18%, #202a24); border-color: color-mix(in srgb, var(--accent) 42%, #303a34); }
+:root[data-theme=dark] #panel-classroom #live-info-panel { background: #1b221e; box-shadow: 0 16px 38px rgba(4, 10, 7, .58), var(--shadow-sketch-sm); }
+:root[data-theme=dark] #panel-classroom #live-info-toggle { background: #202824 !important; border-color: #303c35 !important; color: #d3e2d8 !important; }
+:root[data-theme=dark] #panel-classroom #classroom-voice[data-readiness-state="error"] #live-info-toggle { border-color: color-mix(in srgb, var(--live-danger) 60%, #303c35) !important; color: var(--live-danger) !important; }
+:root[data-theme=dark] #panel-classroom #live-commands button { background: #202824; border-color: #39463e; color: #edf6ee; }
+:root[data-theme=dark] #panel-classroom #live-readiness li { background: #222b26; border-color: #303c35; }
+:root[data-theme=dark] #panel-classroom #live-duration { background: #202824; border-color: #303c35; color: #edf6ee; }
 :root[data-theme=dark] .segmented button[aria-pressed=true], :root[data-theme=dark] .curriculum-view-switch button[aria-pressed=true] { background: var(--raised) !important; color:var(--ink) !important; }
 :root[data-theme=dark] .account-menu-theme button[aria-checked=true] { background: var(--raised); }
 :root[data-theme=dark] img.pixel-sprite, :root[data-theme=dark] .topbar-logo-8bit { background: transparent; }

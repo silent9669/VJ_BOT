@@ -32,14 +32,37 @@
   const status = text => { el('live-status').textContent=text; };
   const nativePrivacy=el('live-privacy')?.textContent;
   const liveTalk=el('live-talk'),liveTurnMode=el('live-turn-mode');
+  let infoOpen=false;
+  function setPhase(phase) {
+    const next=phase || 'idle';
+    const voice=el('classroom-voice'),stage=el('live-stage');
+    if(voice?.dataset)voice.dataset.phase=next;
+    if(stage?.dataset)stage.dataset.phase=next;
+  }
+  function setInfoOpen(open,restoreFocus=false) {
+    infoOpen=Boolean(open);
+    const panel=el('live-info-panel'),toggle=el('live-info-toggle');
+    if(panel?.dataset)panel.dataset.open=String(infoOpen);
+    if(panel){
+      panel.inert=!infoOpen;
+      if(infoOpen)panel.removeAttribute?.('inert');
+      else panel.setAttribute?.('inert','');
+    }
+    toggle?.setAttribute?.('aria-expanded',String(infoOpen));
+    if(!infoOpen && restoreFocus)toggle?.focus?.({preventScroll:true});
+  }
   function controls(active) {
     el('live-start').disabled=active;
     el('live-end').disabled=!active;
     el('live-mute').disabled=!ready || closing;
     el('live-end').hidden=!active;el('live-mute').hidden=!active;
     el('live-readiness').hidden=ready;
-    el('live-stage').dataset.active=String(ready && !closing);
+    const isActive=ready && !closing;
+    el('live-stage').dataset.active=String(isActive);
+    if(el('classroom-voice')?.dataset)el('classroom-voice').dataset.active=String(isActive);
+    if(isActive)setInfoOpen(false);
     turn();
+    if(active && !ready && !closing)setPhase('connecting');
   }
   function drawCascaded() {
     if(!liveTalk || !liveTurnMode)return;
@@ -52,6 +75,7 @@
     liveTalk.textContent=state.openingMic?'Hủy yêu cầu micro':state.phase==='recording'?'Dừng và gửi':'Bấm để nói';
     liveTalk.setAttribute('aria-pressed',String(state.phase==='recording'));
     el('live-stage').dataset.turn=state.muted?'muted':state.phase==='speaking'?'teacher':'you';
+    setPhase(state.muted?'muted':['connecting','listening','recording','thinking','speaking'].includes(state.phase)?state.phase:'connecting');
     el('live-commands').hidden=false;
     for(const button of el('live-commands').querySelectorAll('button'))button.disabled=false;
     status(state.muted?'Micro đang tắt':state.openingMic?'Đang chờ quyền micro…':{
@@ -65,6 +89,7 @@
     const live=ready && !closing, mine=live && !teacherSpeaking;
     stream?.getAudioTracks().forEach(track=>{track.enabled=mine && !userMuted;});
     el('live-stage').dataset.turn=live?(teacherSpeaking?'teacher':userMuted?'muted':'you'):'';
+    if(live)setPhase(teacherSpeaking?'speaking':userMuted?'muted':'listening');
     el('live-commands').hidden=!live;
     for(const button of el('live-commands').querySelectorAll?.('button')||[])button.disabled=!mine || !commands[button.dataset.command];
     if(live)status(teacherSpeaking?'Thầy đang nói. Em đợi một chút nhé.':userMuted?'Micro đang tắt':'Đến lượt em nói nhé.');
@@ -88,7 +113,7 @@
     const speaking=ready && (now<teacherExpectedUntil || now-teacherHeardAt<900);
     if(speaking!==teacherSpeaking){teacherSpeaking=speaking;turn();}
   }
-  function cleanup(message) {
+  function cleanup(message,failed=false) {
     ++version; ready=false; closing=false;
     const oldCascaded=cascaded,wasCascaded=Boolean(cascadedSession);cascaded=null;cascadedSession=null;cascadedState=null;
     oldCascaded?.stop();
@@ -113,7 +138,7 @@
     el('live-audio').srcObject=null;el('live-audio').removeAttribute?.('src');letSleep();
     el('live-play-audio').hidden=true;
     el('live-mute').setAttribute('aria-pressed','false');el('live-mute').textContent='Tắt micro';
-    controls(false); if (message) status(message);
+    controls(false); setPhase(failed?'error':'idle'); if (message) status(message);
     if(wasCascaded)describeNextCall();
     timeline.finish();
   }
@@ -203,10 +228,28 @@
     catch(error){throw liveError(error.message);}
     signal?.throwIfAborted();
   }
+  const readinessItemState = value => {
+    const text=String(value || '').toLowerCase();
+    if(!text || text==='chờ kiểm tra')return 'pending';
+    if(text.includes('chưa') || text.includes('cần ') || text.includes('kiểm tra trong'))return 'error';
+    return 'ok';
+  };
   function readiness(chat='chờ kiểm tra',voice='chờ kiểm tra',stt='chờ kiểm tra') {
-    el('live-ready-chat').textContent=`Trò chuyện: ${chat}`;
-    el('live-ready-voice').textContent=`Giọng thầy: ${voice}`;
-    el('live-ready-stt').textContent=`Chép lời: ${stt}`;
+    const items=[['live-ready-chat','Trò chuyện',chat],['live-ready-voice','Giọng thầy',voice],['live-ready-stt','Chép lời',stt]];
+    const states=[];
+    for(const [id,label,value] of items){
+      const node=el(id),itemState=readinessItemState(value);
+      states.push(itemState);
+      if(node){
+        node.textContent=`${label}: ${value}`;
+        if(node.dataset)node.dataset.state=itemState;
+      }
+    }
+    const overall=states.includes('error')?'error':states.every(s=>s==='ok')?'ready':states.some(s=>s==='ok')?'checking':'idle';
+    const summary={idle:'Chi tiết',checking:'Đang kiểm tra',ready:'Sẵn sàng',error:'Cần kiểm tra'}[overall];
+    const voiceEl=el('classroom-voice'),summaryEl=el('live-ready-summary');
+    if(voiceEl?.dataset)voiceEl.dataset.readinessState=overall;
+    if(summaryEl)summaryEl.textContent=summary;
   }
   function recovery(show=false,stt=false) {
     el('live-recovery').hidden=!show;
@@ -286,7 +329,7 @@
   }
   function showNextCall() {
     describeNextCall();
-    readiness();recovery();
+    readiness();recovery();setPhase('idle');
     status(`${el('live-model-name').textContent}. Em bấm Bắt đầu nói khi sẵn sàng nhé.`);
   }
   async function openCascaded(run,owner,sttProvider) {
@@ -336,14 +379,14 @@
         drawCascaded();
       },
       onCaption(data){if(current())timeline.upsert(data);},
-      onError(message,fatal){if(!current())return;if(fatal)cleanup(message);else status(message);}
+      onError(message,fatal){if(!current())return;if(fatal)cleanup(message,true);else status(message);}
     });
     await cascaded.start();
   }
   async function start() {
     if(peer || liveSocket || mistralRoom || el('live-start').disabled)return;
     if(!signedInUser || !navigator.mediaDevices?.getUserMedia){
-      status('Đăng nhập và dùng trình duyệt hỗ trợ micro qua HTTPS hoặc localhost.');return;
+      setPhase('error');status('Đăng nhập và dùng trình duyệt hỗ trợ micro qua HTTPS hoặc localhost.');return;
     }
     readiness();recovery();
     const owner=signedInUser.user_id,admin=signedInUser.is_admin===true,routing=window.VJVoiceRouting;
@@ -355,7 +398,7 @@
         if(!window.VJLiveCascaded)throw new Error('Chưa tải được hội thoại song ngữ. Hãy tải lại trang.');
         key=cascadedIdentity(owner,admin,routing);
       }
-    }catch(error){status(error.message);recovery(true);return;}
+    }catch(error){setPhase('error');status(error.message);recovery(true);return;}
     // Unlock audio inside this click, before microphone or network awaits.
     if(!key){
       const speaker=el('live-audio');
@@ -368,7 +411,7 @@
     }};
     callOwner=owner;
     timeline.reset();
-    el('live-duration').textContent='00:00';controls(true);
+    el('live-duration').textContent='00:00';setInfoOpen(false);controls(true);
     if(cascadedSession)timer=setInterval(()=>{
       if(!cascadedSession.current()){cleanup('Kết nối hội thoại đã thay đổi. Bấm Bắt đầu nói để kết nối lại.');return;}
       if(!ready)return;
@@ -436,8 +479,8 @@
         }else engine=await liveEngine(owner,signal);
         if(run!==version)return;
         if(owner!==signedInUser?.user_id){cleanup('Tài khoản đã thay đổi.');return;}
-        if(!engine){readiness('kiểm tra trong Cài đặt','chưa hỗ trợ kết nối gốc');recovery(true);cleanup(nativeUnavailable);return;}
-        if(engine.name==='openai' && typeof RTCPeerConnection==='undefined'){cleanup('Trình duyệt cần hỗ trợ WebRTC để kết nối OpenAI trực tiếp.');return;}
+        if(!engine){readiness('kiểm tra trong Cài đặt','chưa hỗ trợ kết nối gốc');recovery(true);cleanup(nativeUnavailable,true);return;}
+        if(engine.name==='openai' && typeof RTCPeerConnection==='undefined'){cleanup('Trình duyệt cần hỗ trợ WebRTC để kết nối OpenAI trực tiếp.',true);return;}
         readiness(sttNames[engine.name] || ttsNames[engine.name],nativeMode,sttNames[engine.name] || ttsNames[engine.name]);
         if(engine.name!=='gemini'){
           const volume=el('live-volume');volume.disabled=true;
@@ -461,8 +504,8 @@
       });
       connection.addEventListener('connectionstatechange',()=>{
         if(run!==version)return;
-        if(connection.connectionState==='failed')cleanup('Mất kết nối. Nhấn bắt đầu để thử lại.');
-        else if(connection.connectionState==='disconnected')disconnectedTimer=setTimeout(()=>{if(run===version)cleanup('Mất kết nối. Nhấn bắt đầu để thử lại.');},8000);
+        if(connection.connectionState==='failed')cleanup('Mất kết nối. Nhấn bắt đầu để thử lại.',true);
+        else if(connection.connectionState==='disconnected')disconnectedTimer=setTimeout(()=>{if(run===version)cleanup('Mất kết nối. Nhấn bắt đầu để thử lại.',true);},8000);
         else if(connection.connectionState==='connected')clearTimeout(disconnectedTimer);
       });
       const events=channel=connection.createDataChannel('oai-events');
@@ -480,11 +523,11 @@
           },1000);
         } else if(event.type==='session.closed')cleanup('Đã kết thúc cuộc trò chuyện.');
         else if(['session.input_transcript.delta','session.output_transcript.delta'].includes(event.type)){if(event.type==='session.output_transcript.delta')teacherHeardAt=Date.now();timeline.add(event);}
-        else if(event.type==='error')cleanup('Cuộc gọi gặp lỗi và đã kết thúc. Hãy thử lại.');
+        else if(event.type==='error')cleanup('Cuộc gọi gặp lỗi và đã kết thúc. Hãy thử lại.',true);
       });
       events.addEventListener('close',()=>{if(run===version)cleanup('Kết nối đã đóng.');});
       status('Đang kết nối với thầy…');
-      connectTimer=setTimeout(()=>{if(run===version)cleanup('Kết nối hết thời gian. Hãy thử lại.');},35000);
+      connectTimer=setTimeout(()=>{if(run===version)cleanup('Kết nối hết thời gian. Hãy thử lại.',true);},35000);
       await connection.setLocalDescription(await connection.createOffer());
       if(connection.iceGatheringState!=='complete')await new Promise(resolve=>{
         const timeout=setTimeout(done,3000);
@@ -510,7 +553,7 @@
         : ['NotFoundError','DevicesNotFoundError'].includes(error.name)?'Không tìm thấy micro. Kết nối micro rồi thử lại.'
         : error.name==='NotReadableError'?'Micro đang bận hoặc không khả dụng. Đóng ứng dụng đang dùng micro rồi thử lại.'
         : error.name==='SyntaxError'?'Phản hồi kết nối không hợp lệ. Hãy thử lại.'
-        : 'Không kết nối được cuộc trò chuyện trực tiếp. Kiểm tra mạng và thiết bị rồi thử lại.');
+        : 'Không kết nối được cuộc trò chuyện trực tiếp. Kiểm tra mạng và thiết bị rồi thử lại.',true);
     }
   }
   // The learner's saved connection decides the engine; admin stays on the server-keyed OpenAI path.
@@ -599,9 +642,9 @@
       if(event.goAway || content?.turnComplete===false)teacherHeardAt=Date.now();
     });
     socket.addEventListener('close',()=>{if(run===version)cleanup('Kết nối đã đóng.');});
-    socket.addEventListener('error',()=>{if(run===version)cleanup('Không kết nối được cuộc trò chuyện trực tiếp. Kiểm tra mạng và thiết bị rồi thử lại.');});
+    socket.addEventListener('error',()=>{if(run===version)cleanup('Không kết nối được cuộc trò chuyện trực tiếp. Kiểm tra mạng và thiết bị rồi thử lại.',true);});
     status('Đang kết nối với thầy…');
-    connectTimer=setTimeout(()=>{if(run===version)cleanup('Kết nối hết thời gian. Hãy thử lại.');},35000);
+    connectTimer=setTimeout(()=>{if(run===version)cleanup('Kết nối hết thời gian. Hãy thử lại.',true);},35000);
   }
   // Mistral Voice Agents run in a LiveKit room; livekit-client is vendored and loaded on demand.
   function loadLiveKit() {
@@ -664,7 +707,7 @@
       if(event?.type==='error'){
         const detail=(typeof event.source==='string'?event.source.slice(0,40):'agent')+': '+(typeof event.message==='string'?event.message.slice(0,200):'');
         console.warn('Mistral live error',event.source,event.code,event.message);
-        if(event.fatal===true)cleanup('Cuộc gọi gặp lỗi ('+detail+'). Hãy thử lại.');
+        if(event.fatal===true)cleanup('Cuộc gọi gặp lỗi ('+detail+'). Hãy thử lại.',true);
         else status('Mistral báo lỗi ('+detail+')');
         return;
       }
@@ -675,7 +718,7 @@
       if(event.role==='assistant')teacherHeardAt=Date.now();
     });
     room.on(RoomEvent.Disconnected,()=>{if(run===version)cleanup('Kết nối đã đóng.');});
-    connectTimer=setTimeout(()=>{if(run===version)cleanup('Kết nối hết thời gian. Hãy thử lại.');},35000);
+    connectTimer=setTimeout(()=>{if(run===version)cleanup('Kết nối hết thời gian. Hãy thử lại.',true);},35000);
     await room.connect(result.serverUrl,result.participantToken);
     if(run!==version){room.disconnect();return;}
     await room.localParticipant.publishTrack(microphone.getAudioTracks()[0],{source:Track.Source.Microphone});
@@ -688,6 +731,7 @@
   }
   function mode(live) {
     if(!live){
+      setInfoOpen(false);
       if(peer || el('live-start').disabled)end(true);
       timeline.stop();liveEntry=restoreEntry=null;drawEntry();
     }else if(!el('live-start').disabled)showNextCall();
@@ -695,6 +739,24 @@
     el('classroom-text').hidden=live;
     document.querySelector('.classroom-chat-window').dataset.mode=live?'live':'text';
     for(const button of document.querySelectorAll('[data-chat-mode]'))button.setAttribute('aria-pressed',String(button.dataset.chatMode===(live?'live':'text')));
+  }
+  el('live-info-toggle')?.addEventListener?.('click',()=>setInfoOpen(!infoOpen));
+  const onInfoKeydown=event=>{
+    if(event?.key==='Escape' && infoOpen){
+      event.preventDefault?.();
+      setInfoOpen(false,true);
+    }
+  };
+  el('live-info-panel')?.addEventListener?.('keydown',onInfoKeydown);
+  el('live-info-toggle')?.addEventListener?.('keydown',onInfoKeydown);
+  if(typeof document.addEventListener==='function'){
+    document.addEventListener('keydown',onInfoKeydown);
+    document.addEventListener('pointerdown',event=>{
+      if(!infoOpen)return;
+      const target=event?.target,panel=el('live-info-panel'),toggle=el('live-info-toggle');
+      if(panel?.contains?.(target) || toggle?.contains?.(target))return;
+      setInfoOpen(false);
+    });
   }
   el('live-start').addEventListener('click',start);
   el('live-end').addEventListener('click',()=>end());
@@ -737,7 +799,7 @@
     try {
       window.VJVoiceRouting.setLiveStt(source,language);
       showNextCall();status('Đã lưu nguồn chép lời. Em bấm Bắt đầu nói để kết nối.');
-      el('live-start').focus?.();
+      el('live-start').focus?.({preventScroll:true});
     }catch(error){status(error.message);}
   }
   el('live-use-voice-stt')?.addEventListener('click',()=>chooseStt('voice'));
@@ -754,13 +816,13 @@
     if(busy)end(true);
     liveEntry={owner:signedInUser?.user_id,lesson:null};drawEntry();showNextCall();
     if(busy)status('Đã chuyển sang hỏi chung. Em bấm Bắt đầu nói để kết nối lại.');
-    el('live-start').focus?.();
+    el('live-start').focus?.({preventScroll:true});
   });
   // The browser drops the wake lock when the tab is hidden; take it again on return.
   window.addEventListener('focus',()=>{if(ready&&!closing)keepAwake();});
   window.addEventListener('pagehide',()=>{end(true);timeline.stop();});
   window.addEventListener('hashchange',()=>{
-    if(!location.hash.startsWith('#classroom')){end(true);timeline.stop();liveEntry=null;drawEntry();}
+    if(!location.hash.startsWith('#classroom')){setInfoOpen(false);end(true);timeline.stop();liveEntry=null;drawEntry();}
     else checkCascaded();
   });
   window.checkLiveAccount=()=>{
@@ -822,8 +884,12 @@
         title:`${title.startsWith(`${lesson.level} · `)?'':`${lesson.level} · `}${title}${focus?.kind==='question'?` · Câu ${focus.index+1}`:''}`};
     }else restoreLiveEntry();
     restoreEntry=null;drawEntry();mode(true);
-    if(options.autoStart){el('live-status').focus?.();return start();}
-    el('live-start').focus?.();
+    if(options.autoStart){el('live-status').focus?.({preventScroll:true});return start();}
+    el('live-start').focus?.({preventScroll:true});
   };
+  if(el('classroom-voice')?.dataset)el('classroom-voice').dataset.active='false';
+  if(el('live-stage')?.dataset)el('live-stage').dataset.active='false';
+  setPhase('idle');
+  setInfoOpen(false);
   paint(new Float32Array(BARS),0);
 })();

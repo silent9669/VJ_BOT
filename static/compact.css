@@ -154,16 +154,15 @@ input::placeholder,textarea::placeholder {color:var(--muted);opacity:1}
 .teacher-volume{font-size:13px}
 .teacher-volume input{inline-size:clamp(5rem,16vw,9rem);min-height:24px;accent-color:var(--accent)}
 .teacher-volume output{font-variant-numeric:tabular-nums}
-#panel-classroom .classroom-voice:not([hidden]){overflow:auto}
-.classroom-voice {display:flex;flex-direction:column;flex:1;min-height:0;overflow:auto;padding:24px;gap:16px}
-.live-stage {display:flex;align-items:center;justify-content:center;gap:24px;min-height:180px;background:var(--surface-2);border-radius:6px;flex-shrink:0}
-.live-stage>img {width:76px;height:136px;object-fit:contain;image-rendering:pixelated}
-.live-stage h2 {font-size:20px;font-weight:500;margin:0 0 6px}.live-stage p {font-size:12px;color:var(--muted);margin:0 0 8px}
-#live-duration {font-variant-numeric:tabular-nums;font-size:13px;color:var(--muted)}
+#panel-classroom .classroom-voice:not([hidden]){overflow:hidden}
+.classroom-voice {display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden;padding:12px 20px 16px;gap:10px}
+.live-stage {display:grid;align-items:center;gap:16px;min-height:72px;background:var(--surface-2);border-radius:18px;flex-shrink:0}
+.live-stage h2 {font-size:16px;font-weight:600;margin:0 0 2px}.live-stage p {font-size:12px;color:var(--muted);margin:0}
+#live-duration {font-variant-numeric:tabular-nums;font-size:12px;color:var(--muted)}
 .live-captions {display:grid;grid-template-columns:1fr 1fr;gap:24px;min-height:100px;flex:1}
 .live-captions section {min-width:0}.live-captions h3 {font-size:12px;color:var(--muted);font-weight:500;border-bottom:1px solid var(--line);padding:0 0 8px}
 .live-captions p {font-size:15px;line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto}
-#live-status {font-size:12px;color:var(--muted);margin:0}
+#live-status {font-size:12.5px;color:var(--muted);margin:0}
 #live-audio {width:100%;height:36px}.live-controls {display:flex;gap:8px;flex-wrap:wrap}
 .classroom-chat-window[data-mode=live] #btn-clear-chat-history {display:none}
 /* Settings show one area at a time, with labels and inputs on a shared grid. */
@@ -214,10 +213,6 @@ input::placeholder,textarea::placeholder {color:var(--muted);opacity:1}
 @media(hover:hover) and (pointer:fine) {
   :is(.curriculum-lesson-card,.feature-lesson-card,.dashboard-chapters>a,.dashboard-tools>a):hover {background:var(--surface-2);transform:none}
 }
-@media(prefers-reduced-motion:no-preference) {
-  .live-stage[data-active=true]>img {animation:live-teacher 2s var(--ease-in-out) infinite}
-  @keyframes live-teacher {50% {transform:translateY(-5px)}}
-}
 @media(max-width:1100px) {
   .admin-layout {grid-template-columns:1fr}.admin-activity {max-width:480px}
   .classroom-layout {grid-template-columns:1fr}.classroom-chat-window {grid-column:1}.sensei-stage-card {display:none!important}
@@ -244,21 +239,20 @@ input::placeholder,textarea::placeholder {color:var(--muted);opacity:1}
   .settings-nav button {white-space:nowrap;min-height:44px;flex:none;padding:8px 12px}.settings-stack {max-width:none}
   .settings-field {grid-template-columns:1fr;gap:8px}.admin-ai-form {gap:16px}
   .settings-card>.card-head {margin:0 0 16px;padding:0 0 12px}.ai-profile-fields {grid-template-columns:1fr}
-  .classroom-chat-window {height:calc(100dvh - 144px);min-height:460px;border-radius:0;border:0;background:var(--sheet);margin:-4px -16px 0;width:calc(100% + 32px)}
-  .chat-header {padding:10px 16px;min-height:60px;flex-wrap:wrap}.chat-header-actions {gap:4px}.chat-header-left {gap:8px}.chat-teacher-avatar {display:none}
+  .classroom-chat-window {height:calc(100dvh - 116px);min-height:0;border-radius:0;border:0;background:var(--sheet);margin:0;width:100%}
+  .chat-header {padding:8px 12px;min-height:52px;flex-wrap:wrap}.chat-header-actions {gap:4px}.chat-header-left {gap:8px}.chat-teacher-avatar {display:none}
   .chat-mode-switch button {min-height:40px;padding:6px 8px}.chat-title {font-size:15px}
   .chat-messages-stage {padding:16px}.chat-welcome-state {min-height:220px;gap:12px}.welcome-title {font-size:20px;max-width:280px}.welcome-mascot {width:70px;height:76px}
   .welcome-chip-btn {min-height:44px;font-size:12px;max-width:100%}.bubble-speech-card {max-width:92%}.bubble-avatar-box {display:none}.bubble-body-text {font-size:15px}
   .chat-chips-bar {flex-wrap:nowrap;overflow:auto;padding:4px 12px}.chat-chips-bar .prompt-chip {min-height:36px;white-space:nowrap;font-size:12px;flex:none}
   .chat-input-bar {padding:8px 12px 12px!important}.chat-text-input {font-size:16px}.chat-audio-btn,.chat-send-btn {padding:8px;min-width:44px}
-  .classroom-voice {padding:16px;gap:16px}.live-stage {min-height:164px;gap:20px}.live-stage h2 {font-size:18px}.live-stage>img {width:60px;height:116px}
+  .classroom-voice {padding:8px 12px 10px;gap:8px}
   .live-captions {gap:16px;grid-template-columns:1fr}.live-captions section {min-height:56px}.live-captions p {max-height:150px;font-size:15px}
-  .live-controls button {min-height:44px;font-size:12px}.live-controls {gap:8px}
+  .live-controls button {min-height:44px;font-size:13px}.live-controls {gap:8px}
   .admin-stats {grid-template-columns:1fr 1fr;gap:16px}.admin-stats>div {padding:0!important}.admin-layout {gap:20px}
   .admin-layout .workspace-heading {flex-wrap:wrap;align-items:center}.admin-layout .workspace-heading>a {font-size:12px}
   .admin-user-row {grid-template-columns:minmax(0,1fr) auto!important}.admin-user-who {grid-row:auto}.admin-user-row>span:nth-child(n+3) {grid-row:2;display:inline;font-size:12px}
 }
-@media(prefers-reduced-motion:reduce) {.live-stage>img {animation:none!important;transform:none!important}}
 .settings-stack>.settings-card>.card-head {display:none}
 .admin-user-row {display:grid;grid-template-columns:minmax(0,1fr) 100px auto!important;align-items:center}
 .admin-user-metrics {display:flex;align-items:center;justify-content:flex-end;gap:16px;white-space:nowrap;font-variant-numeric:tabular-nums}

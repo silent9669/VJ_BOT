@@ -193,36 +193,19 @@ dialog::backdrop, #auth-dialog::backdrop, .picker-overlay {
 /* Voice: a call owns the screen. The tab bar goes away so a stray tap cannot end it. */
 @media (max-width: 899px) {
   body:has(#classroom-voice:not([hidden]) #live-end:not([hidden])) .mobile-bottom-bar { display: none !important; }
-  #panel-classroom .live-controls { gap: 12px; padding: 8px 0 calc(8px + var(--sa-b)); }
-  #live-start { min-width: min(280px, 80vw); min-height: 56px; border-radius: 28px; font-size: 17px; }
-  #live-mute, #live-end { min-height: 52px; min-width: 132px; border-radius: 26px; font-size: 15px; font-weight: 600; }
-  #live-mute[aria-pressed=true] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
-  #live-end { background: #d92d20 !important; color: #fff !important; border-color: #d92d20 !important; }
 }
 
-/* Chat fills the space between the top bar and the (taller, safe-area aware) tab bar. */
-@media (max-width: 768px) {
-  #panel-classroom .classroom-chat-window { height: calc(100dvh - 72px - var(--bar-h)); }
-  .sketch-canvas:has(#panel-classroom.active), #panel-classroom.tab-panel { padding-bottom: 0 !important; }
+/* Chat fills the exact space between the safe-area top bar and bottom tab bar without top clipping. */
+@media (max-width: 739px) {
+  body .sketch-canvas:has(#panel-classroom.active) { padding: 0 !important; min-height: calc(100dvh - 56px - var(--sa-t)) !important; }
+  #panel-classroom.tab-panel { padding: 0 !important; }
   body:has(#panel-classroom.active) { overscroll-behavior-y: none; }
-  body:has(#classroom-voice:not([hidden]) #live-end:not([hidden])) #panel-classroom .classroom-chat-window { height: calc(100dvh - 72px); }
+  body:has(#panel-classroom.active) .main-topbar { height: calc(56px + var(--sa-t)) !important; min-height: calc(56px + var(--sa-t)) !important; padding: calc(4px + var(--sa-t)) 12px 4px !important; }
+  body:has(#panel-classroom.active) .main-topbar .topbar-account-btn { width: 44px; min-width: 44px; max-width: 44px; height: 44px; min-height: 44px; padding: 3px; }
+  body:has(#panel-classroom.active) .main-topbar .mobile-menu-btn { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
+  #panel-classroom .classroom-chat-window { margin: 0 !important; width: 100% !important; height: calc(100dvh - 56px - var(--sa-t) - var(--bar-h)) !important; min-height: 0 !important; max-height: none !important; border: 0 !important; border-radius: 0 !important; }
+  body:has(#classroom-voice:not([hidden]) #live-end:not([hidden])) #panel-classroom .classroom-chat-window { height: calc(100dvh - 56px - var(--sa-t)) !important; }
 }
-
-/* Voice: whole-turn stamps, turn indicator, quick commands */
-.live-turn[data-cont=true] { margin-top: -16px; }
-.live-turn[data-cont=true] > header { display: none; }
-.live-turn.user[data-cont=true] { border-top-left-radius: 4px; border-top-right-radius: 4px; }
-.live-commands { display: flex; gap: 8px; overflow-x: auto; padding: 2px 0 4px; scrollbar-width: none; flex-shrink: 0; -webkit-overflow-scrolling: touch; }
-.live-commands::-webkit-scrollbar { display: none; }
-.live-commands[hidden] { display: none; }
-.live-commands button { flex: none; min-height: 40px; padding: 0 14px; border: .5px solid var(--glass-hair); border-radius: 20px; background: var(--glass); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); color: var(--ink); font: 500 14px var(--font-sans); }
-.live-commands button:disabled { opacity: .4; }
-.live-commands button:not(:disabled):active { transform: scale(.96); }
-#live-stage[data-turn=teacher] { box-shadow: inset 0 0 0 2px rgba(50, 93, 67, .35); }
-#live-stage[data-turn=you] { box-shadow: inset 0 0 0 2px rgba(217, 45, 32, .45); }
-#live-stage[data-turn=muted] { box-shadow: inset 0 0 0 2px rgba(120, 120, 128, .4); }
-#live-stage { transition: box-shadow .25s var(--ios-ease); border-radius: 12px; }
-#live-status { font-weight: 500; color: var(--ink); }
 
 /* Chat quick actions: one scrolling row of pills instead of bare text in a 3x2 grid. */
 @media (max-width: 768px) {
@@ -230,7 +213,6 @@ dialog::backdrop, #auth-dialog::backdrop, .picker-overlay {
   #panel-classroom .chat-chips-bar::-webkit-scrollbar { display: none; }
   #panel-classroom .chat-chips-bar .prompt-chip { flex: none; min-height: 38px; padding: 0 14px; border: .5px solid var(--glass-hair) !important; border-radius: 19px; background: var(--surface-2, #f1f2ef) !important; color: var(--ink); font-size: 14px; font-weight: 500; scroll-snap-align: start; transition: transform .18s var(--ios-ease), background-color .18s var(--ios-ease); }
   #panel-classroom .chat-chips-bar .prompt-chip:active { transform: scale(.94); }
-  #panel-classroom .classroom-chat-window { margin-top: -12px; }
 }
 
 /* Motion: spring-like easing, press feedback, no layout-shifting animation. */
@@ -254,33 +236,20 @@ dialog::backdrop, #auth-dialog::backdrop, .picker-overlay {
   .card-actions, .settings-actions, .form-actions, .stage-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: stretch; }
   .card-actions > :is(button, a), .settings-actions > :is(button, a), .form-actions > :is(button, a) { flex: 1 1 140px; }
   /* Fields and labels share one rhythm and left edge. */
-  .tab-panel label:not(.practice-option), .tab-panel .field-label { display: block; margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--muted); text-align: left; }
+  .tab-panel label:not(.practice-option):not(.teacher-volume), .tab-panel .field-label { display: block; margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--muted); text-align: left; }
   .tab-panel select, .tab-panel input[type=text], .tab-panel input[type=password], .tab-panel input[type=email], .tab-panel input[type=search], .tab-panel input[type=url] { min-height: 46px; border-radius: 12px; font-size: 16px; }
   /* Loose retry/error buttons get the same shape instead of the system default. */
   #panel-dashboard button:not([class]) { min-height: 36px; padding: 0 14px; border: .5px solid var(--glass-hair, rgba(60, 60, 67, .29)); border-radius: 18px; background: var(--sheet); color: var(--ink); font: inherit; font-weight: 600; }
 }
 
-/* Voice stage: a glowing orb that follows the voice, with mirrored capsule bars under it. */
-#panel-classroom .live-stage { --level: 0; display: flex !important; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 0; padding: 20px 16px 14px; border-radius: 24px; color: var(--accent, #325d43); background: radial-gradient(120% 90% at 50% 0%, color-mix(in srgb, currentColor 14%, transparent), transparent 70%), var(--glass-strong, #fff); border: .5px solid var(--glass-hair, rgba(60, 60, 67, .2)); transition: color .35s var(--ios-ease); }
-#live-stage[data-turn=teacher] { color: #0a84ff; box-shadow: none; }
-#live-stage[data-turn=you] { color: #30b25a; box-shadow: none; }
-#live-stage[data-turn=muted] { color: #8e8e93; box-shadow: none; }
-.live-orb { position: relative; width: 112px; height: 112px; border-radius: 50%; flex: none; display: grid; place-items: center; background: radial-gradient(circle at 35% 30%, #fff, color-mix(in srgb, currentColor 22%, #fff) 70%); box-shadow: 0 0 0 calc(4px + var(--level) * 26px) color-mix(in srgb, currentColor calc(10% + var(--level) * 40%), transparent), 0 10px 30px color-mix(in srgb, currentColor 28%, transparent); transform: scale(calc(1 + var(--level) * .08)); transition: box-shadow .12s linear, transform .12s linear; overflow: hidden; margin: 14px 0 22px; }
-#panel-classroom .live-stage > .live-orb > img { width: 76px; height: 136px; margin-top: 46px; object-fit: contain; image-rendering: pixelated; animation: none; }
-.live-id { text-align: center; }
-#panel-classroom .live-stage h2 { font-size: 17px; font-weight: 600; margin: 0; }
-#panel-classroom .live-stage p { margin: 2px 0 0; font-size: 12px; }
-#panel-classroom #live-wave { width: min(100%, 360px); height: 52px; opacity: 1; color: inherit; }
-#panel-classroom .live-stage:not([data-active=true]) #live-wave { opacity: .4; }
-.live-stage:not([data-active=true]) .live-orb { animation: orb-breathe 4s var(--ios-ease, ease-in-out) infinite; }
-@keyframes orb-breathe { 50% { transform: scale(1.04); } }
-/* Once the conversation has text, the stage shrinks into a header so the transcript gets the room. */
-#panel-classroom .classroom-voice:has(#live-transcript[data-empty=false]) .live-stage { flex-direction: row; gap: 12px; padding: 10px 14px; border-radius: 18px; }
-#panel-classroom .classroom-voice:has(#live-transcript[data-empty=false]) .live-orb { width: 52px; height: 52px; margin: 0; box-shadow: 0 0 0 calc(2px + var(--level) * 8px) color-mix(in srgb, currentColor calc(10% + var(--level) * 40%), transparent); }
-#panel-classroom .classroom-voice:has(#live-transcript[data-empty=false]) .live-orb > img { width: 36px; height: 64px; margin-top: 22px; }
-#panel-classroom .classroom-voice:has(#live-transcript[data-empty=false]) .live-id { text-align: left; flex: 1; min-width: 0; }
-#panel-classroom .classroom-voice:has(#live-transcript[data-empty=false]) #live-wave { width: 120px; height: 36px; }
-@media (prefers-reduced-motion: reduce) { .live-orb, .live-stage:not([data-active=true]) .live-orb { animation: none; transition: none; } }
+/* Voice orb baseline animation contract; expressive phase aura and VFX live in classroom-vfx.css. */
+@media (prefers-reduced-motion: no-preference) {
+  #panel-classroom #live-stage:not([data-active="true"]) .live-orb { animation: orb-breathe 3.8s var(--live-ease-in-out, ease-in-out) infinite; }
+  @keyframes orb-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.035); } }
+}
+@media (prefers-reduced-motion: reduce) {
+  #panel-classroom .live-orb, #panel-classroom #live-stage:not([data-active="true"]) .live-orb { animation: none !important; transition: none !important; transform: none !important; }
+}
 
 /* Drawer: wide enough to read, 48px rows, level chip as one row, Lâm as a compact footer card. */
 @media (max-width: 899px) {
@@ -408,7 +377,7 @@ dialog :focus:not(:focus-visible) { outline: 0; }
 
 /* ===== Chat: message bubbles, quick actions, composer ===== */
 :root { --on-accent: #fff; }
-#panel-classroom .chat-header { padding: 12px 16px !important; align-items: center; }
+#panel-classroom .chat-header { padding: 8px 16px; align-items: center; }
 #panel-classroom .chat-header-actions { display: flex; gap: 2px; }
 #panel-classroom .chat-header-actions button { min-height: 36px; padding: 0 12px !important; border-radius: 10px !important; font: 600 15px var(--font-sans) !important; color: var(--accent) !important; }
 #panel-classroom #btn-clear-chat-history { color: #d92d20 !important; }
