@@ -32,12 +32,13 @@
   const status = text => { el('live-status').textContent=text; };
   const nativePrivacy=el('live-privacy')?.textContent;
   const liveTalk=el('live-talk'),liveTurnMode=el('live-turn-mode');
+  let readinessIdle=true;
   function controls(active) {
     el('live-start').disabled=active;
     el('live-end').disabled=!active;
     el('live-mute').disabled=!ready || closing;
     el('live-end').hidden=!active;el('live-mute').hidden=!active;
-    el('live-readiness').hidden=ready;
+    el('live-readiness').hidden=ready || readinessIdle;
     el('live-stage').dataset.active=String(ready && !closing);
     turn();
   }
@@ -204,6 +205,8 @@
     signal?.throwIfAborted();
   }
   function readiness(chat='chờ kiểm tra',voice='chờ kiểm tra',stt='chờ kiểm tra') {
+    readinessIdle=[chat,voice,stt].every(value=>value==='chờ kiểm tra');
+    el('live-readiness').hidden=ready || readinessIdle;
     el('live-ready-chat').textContent=`Trò chuyện: ${chat}`;
     el('live-ready-voice').textContent=`Giọng thầy: ${voice}`;
     el('live-ready-stt').textContent=`Chép lời: ${stt}`;
