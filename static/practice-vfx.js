@@ -1,9 +1,9 @@
 (() => {
   const meta = {
-    flashcards: { kana: 'カ', copy: 'Lật · nhớ · lặp lại' },
-    kanji: { kana: '漢', copy: 'Nhìn nét · nhớ chữ' },
-    kaiwa: { kana: '話', copy: 'Nghe · nói · sửa' },
-    quiz: { kana: '試', copy: 'Đếm giờ · chọn đáp án' }
+    flashcards: { kana: 'カ' },
+    kanji: { kana: '漢' },
+    kaiwa: { kana: '話' },
+    quiz: { kana: '試' }
   };
   const panels = Object.keys(meta).map((name) => document.getElementById(`panel-${name}`)).filter(Boolean);
   if (!panels.length) return;
@@ -14,11 +14,7 @@
     if (!hub || !hub.querySelector('.level-course-card')) return;
     hub.dataset.practiceHub = feature;
     const heading = hub.querySelector('.workspace-heading');
-    if (heading && !heading.querySelector('.practice-hub-copy')) {
-      const copy = document.createElement('span');
-      copy.className = 'practice-hub-copy';
-      copy.textContent = meta[feature].copy;
-      heading.querySelector('h1')?.after(copy);
+    if (heading && !heading.querySelector('.practice-hub-kana')) {
       const kana = document.createElement('span');
       kana.className = 'practice-hub-kana';
       kana.lang = 'ja';
