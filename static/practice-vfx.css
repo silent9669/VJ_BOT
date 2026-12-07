@@ -20,8 +20,6 @@
 :is(#panel-flashcards,#panel-kanji,#panel-kaiwa,#panel-quiz) .workspace-heading h1{
   margin:0;font-size:clamp(34px,4.6vw,58px)!important;line-height:.98;font-weight:950;letter-spacing:-.04em!important;word-spacing:.08em;
 }
-.practice-hub-copy{display:flex;align-items:center;gap:12px;margin-top:10px;color:var(--pencil);font-weight:800}
-.practice-hub-copy::before{content:"";width:34px;height:4px;border-radius:99px;background:var(--sk-acc);opacity:.55}
 .practice-hub-kana{margin-left:auto;color:color-mix(in srgb,var(--accent) 18%,transparent);font:900 clamp(72px,9vw,124px)/.8 var(--font-jp);pointer-events:none}
 .practice-hub-mascot{width:44px;height:auto;align-self:end;image-rendering:pixelated;filter:drop-shadow(3px 3px 0 var(--sk-soft))}
 
@@ -274,9 +272,9 @@
 @media(max-width:700px){
   :is(#panel-flashcards,#panel-kanji,#panel-kaiwa,#panel-quiz) .skill-hub,
   :is(#panel-flashcards,#panel-kanji,#panel-kaiwa,#panel-quiz) .feature-workspace{padding:20px 14px 92px}
-  :is(#panel-flashcards,#panel-kanji,#panel-kaiwa,#panel-quiz) .workspace-heading{margin-bottom:20px;padding-bottom:14px}
+  :is(#panel-flashcards,#panel-kanji,#panel-kaiwa,#panel-quiz) .workspace-heading{align-items:flex-start;margin-bottom:20px;padding-bottom:14px}
   :is(#panel-flashcards,#panel-kanji,#panel-kaiwa,#panel-quiz) .workspace-heading h1{font-size:clamp(31px,10vw,42px)}
-  .practice-hub-kana{font-size:72px}.practice-hub-mascot{width:34px}.practice-hub-copy{font-size:12px}
+  .practice-hub-kana{display:none}.practice-hub-mascot{width:34px}
   :is(#panel-flashcards,#panel-kanji,#panel-kaiwa,#panel-quiz) .level-cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:20px}
   :is(#panel-flashcards,#panel-kanji,#panel-kaiwa,#panel-quiz) .level-course-card{grid-template-rows:104px minmax(74px,auto);min-height:194px;border-radius:19px}
   :is(#panel-flashcards,#panel-kanji,#panel-kaiwa,#panel-quiz) .level-cover{height:104px!important}

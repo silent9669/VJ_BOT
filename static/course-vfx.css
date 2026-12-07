@@ -98,7 +98,7 @@
 @media(max-width:640px){.lesson-mode-switch{display:grid!important;grid-template-columns:1fr;width:100%;border-radius:18px!important}.lesson-mode-switch button{border-radius:14px!important}.word-detail>summary{grid-template-columns:minmax(38px,auto) minmax(0,1fr) auto;padding:10px}.word-detail>summary strong{font-size:24px}.word-reveal-label{font-size:10px}}
 
 /* Round 3: two-column manga chapter covers instead of cramped five-across cards. */
-.level-cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;max-width:930px}
+.level-cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
 .level-course-card{display:grid;grid-template-columns:82px minmax(0,1fr);column-gap:15px;align-items:start;min-height:168px;padding:17px}
 .level-course-card:nth-child(odd){transform:rotate(-.25deg)}.level-course-card:nth-child(even){transform:rotate(.3deg)}
 .level-course-card:after{right:8px;bottom:-10px;font-size:64px;opacity:.045;z-index:0;pointer-events:none}
