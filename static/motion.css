@@ -5,6 +5,10 @@
   --ease-in-out:cubic-bezier(.77,0,.175,1);
   --ease-dismiss:cubic-bezier(.33,.17,.67,.5);
   --dur-1:120ms; --dur-2:220ms; --dur-3:300ms; --dur-dialog:400ms;
+  --live-ease-out:cubic-bezier(.23,1,.32,1);
+  --live-ease-drawer:cubic-bezier(.32,.72,0,1);
+  --live-ease-in-out:cubic-bezier(.77,0,.175,1);
+  --live-dur-press:150ms; --live-dur-exit:150ms; --live-dur-enter:220ms;
   --elev-1:none; --elev-2:0 6px 18px rgb(24 37 28 / 9%); --elev-3:0 20px 56px rgb(24 37 28 / 18%);
 }
 a:focus-visible,button:focus-visible,[tabindex]:focus-visible { outline:2px solid var(--accent);outline-offset:3px; }

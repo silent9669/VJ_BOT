@@ -7,23 +7,28 @@
   box-shadow:var(--shadow-sketch-lg)!important;
 }
 #panel-classroom .chat-header{
-  position:relative;z-index:3;align-items:center;min-height:68px;padding:10px 18px!important;
-  border-bottom:3px solid var(--border-dark);
+  position:relative;z-index:3;align-items:center;
+  border-bottom:2px solid var(--border-dark);
   background:linear-gradient(180deg,var(--sheet),var(--surface-2));
 }
-#panel-classroom .chat-header::after{
-  content:"";position:absolute;inset:auto 18px -3px;height:3px;pointer-events:none;
-  background:repeating-linear-gradient(90deg,var(--border-dark) 0 18px,transparent 18px 28px);opacity:.18;
+#panel-classroom .classroom-chat-window[data-mode=live] .chat-header{
+  border-bottom:1.5px solid color-mix(in srgb,var(--border-dark) 45%,var(--line));
 }
+#panel-classroom .chat-header::after{
+  content:"";position:absolute;inset:auto 18px -2px;height:2px;pointer-events:none;
+  background:repeating-linear-gradient(90deg,var(--border-dark) 0 18px,transparent 18px 28px);opacity:.16;
+  transition:opacity var(--live-dur-exit,150ms) ease;
+}
+#panel-classroom .classroom-chat-window[data-mode=live] .chat-header::after{opacity:0}
 #panel-classroom .chat-header-left{position:relative;z-index:1}
 #panel-classroom .chat-teacher-avatar{
-  display:block!important;width:34px!important;height:60px!important;object-fit:contain;image-rendering:pixelated;
-  filter:drop-shadow(2px 2px 0 var(--sk-soft));
+  display:block!important;width:22px!important;height:40px!important;object-fit:contain;image-rendering:pixelated;
+  filter:drop-shadow(1px 2px 0 var(--sk-soft));
 }
-#panel-classroom .chat-title{font-size:20px!important;font-weight:900;letter-spacing:-.035em}
+#panel-classroom .chat-title{font-size:18px!important;font-weight:900;letter-spacing:-.035em;line-height:1.2}
 #panel-classroom #chat-connection-status{display:inline-block;margin-top:1px;font-size:12px;font-weight:800;color:var(--accent)}
 #panel-classroom .chat-header-actions{position:relative;z-index:1;gap:8px}
-#panel-classroom .chat-header-actions .sketch-icon-btn{min-height:38px;font-size:13px}
+#panel-classroom .chat-header-actions .sketch-icon-btn{min-height:36px;font-size:13px}
 #panel-classroom #btn-clear-chat-history{color:var(--warn)!important}
 
 #panel-classroom .chat-messages-stage{
@@ -168,30 +173,413 @@
 #panel-classroom .chat-send-btn span{display:none}
 #panel-classroom .chat-send-btn svg{display:block!important;width:18px;height:18px;margin-left:-1px}
 
-/* Voice: same inked stage language, with the orb reacting to the live level. */
+/* Live Voice ("Hội thoại trực tiếp"): studio presence, GPU aura VFX, tactile microinteractions. */
 #panel-classroom .classroom-voice{background:var(--sheet)}
-#panel-classroom .live-heading{align-items:center;font-weight:800;color:var(--pencil)}
-#panel-classroom .live-stage{
-  position:relative;overflow:hidden;color:var(--accent);border:3px solid var(--border-dark)!important;border-radius:22px;background:var(--surface-2)!important;
-  box-shadow:var(--shadow-sketch)!important;
+#panel-classroom .live-heading{font-weight:750;color:var(--pencil)}
+#panel-classroom #live-duration{
+  display:inline-flex;align-items:center;gap:6px;
+  font-variant-numeric:tabular-nums;font-weight:800;
 }
-#panel-classroom .live-stage::before{
-  content:"";position:absolute;inset:0;pointer-events:none;opacity:.5;
-  background:radial-gradient(var(--screen-tone) 1px,transparent 1.2px) 0 0/18px 18px;
+#panel-classroom #live-duration::before{
+  content:"";width:7px;height:7px;border-radius:50%;flex:none;
+  background-color:var(--live-muted,var(--muted));
+  transition:background-color 180ms ease,opacity 180ms ease;
 }
-#panel-classroom .live-stage>*{position:relative}
+#panel-classroom .live-status-dot,
+#panel-classroom .live-ready-dot{
+  display:inline-block;width:7px;height:7px;border-radius:50%;flex:none;
+  background-color:var(--live-muted,var(--muted));
+  transition:background-color 180ms ease,opacity 180ms ease;
+}
+#panel-classroom #classroom-voice[data-phase=connecting] :is(.live-status-dot,#live-duration::before),
+#panel-classroom #classroom-voice[data-phase=thinking] :is(.live-status-dot,#live-duration::before){
+  background-color:var(--live-connecting,#b4690e);
+}
+#panel-classroom #classroom-voice[data-phase=listening] :is(.live-status-dot,#live-duration::before),
+#panel-classroom #classroom-voice[data-phase=recording] :is(.live-status-dot,#live-duration::before){
+  background-color:var(--live-you,#1d7a52);
+}
+#panel-classroom #classroom-voice[data-phase=speaking] :is(.live-status-dot,#live-duration::before){
+  background-color:var(--live-teacher,#266447);
+}
+#panel-classroom #classroom-voice[data-phase=muted] :is(.live-status-dot,#live-duration::before){
+  background-color:var(--live-muted,var(--muted));
+}
+#panel-classroom #classroom-voice[data-phase=error] :is(.live-status-dot,#live-duration::before){
+  background-color:var(--live-danger,#c8332b);
+}
+#panel-classroom #classroom-voice[data-readiness-state=checking] .live-ready-dot{
+  background-color:var(--live-connecting,#b4690e);
+}
+#panel-classroom #classroom-voice[data-readiness-state=ready] .live-ready-dot{
+  background-color:var(--live-you,#1d7a52);
+}
+#panel-classroom #classroom-voice[data-readiness-state=error] .live-ready-dot{
+  background-color:var(--live-danger,#c8332b);
+}
+
+/* Studio stage: semantic phase tinting + subtle (<4%) dot-tone texture without overriding layout geometry. */
+#panel-classroom #live-stage{
+  position:relative;overflow:hidden;color:var(--accent);
+  transition:border-color var(--live-dur-enter,220ms) var(--live-ease-out,cubic-bezier(.23,1,.32,1)),
+             box-shadow var(--live-dur-enter,220ms) var(--live-ease-out,cubic-bezier(.23,1,.32,1)),
+             color var(--live-dur-enter,220ms) ease;
+}
+#panel-classroom #live-stage::before{
+  content:"";position:absolute;inset:0;pointer-events:none;opacity:.035;
+  background:radial-gradient(currentColor 1px,transparent 1.2px) 0 0/18px 18px;
+}
+#panel-classroom #live-stage>*{position:relative;z-index:1}
+/* Legacy data-turn fallbacks first, then explicit data-phase overrides. */
+#panel-classroom #live-stage[data-turn=you]{color:var(--live-you,#1d7a52)}
+#panel-classroom #live-stage[data-turn=teacher]{color:var(--live-teacher,#266447)}
+#panel-classroom #live-stage[data-turn=muted]{color:var(--live-muted,#697a6e)}
+#panel-classroom #live-stage[data-phase=idle]{color:var(--accent)}
+#panel-classroom #live-stage[data-phase=connecting],
+#panel-classroom #live-stage[data-phase=thinking]{color:var(--live-connecting,#b4690e)}
+#panel-classroom #live-stage[data-phase=listening],
+#panel-classroom #live-stage[data-phase=recording]{color:var(--live-you,#1d7a52)}
+#panel-classroom #live-stage[data-phase=speaking]{color:var(--live-teacher,#266447)}
+#panel-classroom #live-stage[data-phase=muted]{color:var(--live-muted,#697a6e)}
+#panel-classroom #live-stage[data-phase=error]{color:var(--live-danger,#c8332b)}
+#panel-classroom #live-stage[data-active=true]{
+  border-color:color-mix(in srgb,currentColor 42%,var(--line));
+  box-shadow:inset 0 1px 0 color-mix(in srgb,currentColor 18%,transparent),
+             0 4px 16px color-mix(in srgb,currentColor 10%,transparent);
+}
+#panel-classroom #live-stage[data-phase=error]{
+  border-color:color-mix(in srgb,var(--live-danger,#c8332b) 55%,var(--line));
+}
+
+/* Orb portrait + GPU-only aura rings (.live-orb-wrap::before / ::after). */
+#panel-classroom .live-orb-wrap{isolation:isolate}
 #panel-classroom .live-orb{
-  border:3px solid var(--border-dark);background:var(--sheet);
-  box-shadow:4px 5px 0 var(--sk-soft),0 0 0 calc(3px + var(--level) * 16px) color-mix(in srgb,currentColor calc(9% + var(--level) * 28%),transparent);
+  position:relative;z-index:1;
+  border:2px solid color-mix(in srgb,currentColor 44%,var(--border-dark));
+  box-shadow:0 2px 10px color-mix(in srgb,currentColor 16%,transparent);
+  transition:transform 110ms linear,border-color var(--live-dur-enter,220ms) var(--live-ease-out,cubic-bezier(.23,1,.32,1));
 }
-#panel-classroom .live-id h2{font-weight:900;letter-spacing:-.025em;color:var(--ink)}
-#panel-classroom .live-id p{color:var(--pencil);font-weight:700}
-#panel-classroom #live-wave{color:var(--accent)}
-#panel-classroom .live-controls{display:flex;flex-wrap:wrap;justify-content:center;gap:10px}
-#panel-classroom #live-turn-mode,#panel-classroom #live-talk{min-height:44px}
-#panel-classroom .live-commands{display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
-#panel-classroom .live-commands button{border:2px solid var(--border-dark);border-radius:999px;background:var(--sheet);box-shadow:2px 2px 0 var(--sk-soft);font-weight:800}
-#live-status{color:var(--pencil);font-weight:700}
+#panel-classroom .live-orb-wrap::before,
+#panel-classroom .live-orb-wrap::after{
+  content:"";position:absolute;inset:-3px;border-radius:50%;pointer-events:none;z-index:0;
+}
+#panel-classroom .live-orb-wrap::before{
+  border:2px solid color-mix(in srgb,currentColor 58%,transparent);
+  background:radial-gradient(circle,color-mix(in srgb,currentColor 16%,transparent) 42%,transparent 72%);
+  opacity:.22;transform:scale(1);
+  transition:transform 110ms linear,opacity 180ms ease,border-color var(--live-dur-enter,220ms) ease;
+}
+#panel-classroom .live-orb-wrap::after{
+  border:1.5px solid color-mix(in srgb,currentColor 50%,transparent);
+  opacity:0;transform:scale(1.02);
+}
+/* Static semantic ring opacity cues (always visible even under prefers-reduced-motion: reduce). */
+#panel-classroom #live-stage[data-phase=connecting] .live-orb-wrap::before,
+#panel-classroom #live-stage[data-phase=thinking] .live-orb-wrap::before{opacity:.48}
+#panel-classroom #live-stage[data-phase=listening] .live-orb-wrap::before,
+#panel-classroom #live-stage[data-phase=recording] .live-orb-wrap::before,
+#panel-classroom #live-stage[data-phase=speaking] .live-orb-wrap::before{opacity:.52}
+#panel-classroom #live-stage[data-phase=muted] .live-orb-wrap::before{opacity:.38}
+#panel-classroom #live-stage[data-phase=error] .live-orb-wrap::before{opacity:.58}
+
+#panel-classroom .live-id h2{font-weight:850;letter-spacing:-.025em;color:var(--ink)}
+#panel-classroom .live-id p{color:var(--pencil);font-weight:650}
+#panel-classroom #live-wave{
+  color:inherit;
+  transition:opacity var(--live-dur-enter,220ms) var(--live-ease-out,cubic-bezier(.23,1,.32,1)),
+             color var(--live-dur-enter,220ms) ease;
+}
+#panel-classroom #live-stage:not([data-active=true]) #live-wave{opacity:.34}
+#panel-classroom #live-stage[data-active=true] #live-wave{opacity:.96}
+#panel-classroom #live-stage[data-phase=muted] #live-wave{opacity:.28}
+
+/* Transcript well visual polish (scrollbar only; layout geometry owned by workbench/ios). */
+#panel-classroom #live-transcript{
+  scrollbar-color:color-mix(in srgb,var(--line) 85%,transparent) transparent;
+}
+#panel-classroom #live-transcript .live-turn{
+  transition:background-color 180ms ease,border-color 180ms ease;
+}
+
+/* Segmented mode switcher + Live dock tactile surface polish & explicit named transitions. */
+#panel-classroom .chat-header .classroom-mode-bar button[aria-pressed=true],
+#panel-classroom .chat-header .classroom-modes button[aria-pressed=true]{
+  box-shadow:0 1px 3px rgba(0,0,0,.14),0 0 0 1px color-mix(in srgb,var(--border-dark) 18%,transparent)!important;
+}
+#panel-classroom .live-commands button{
+  border:1.5px solid color-mix(in srgb,var(--border-dark) 42%,var(--line));
+  border-radius:999px;background:var(--sheet);color:var(--ink);
+  box-shadow:0 1px 2px color-mix(in srgb,var(--ink) 7%,transparent);
+}
+#panel-classroom #live-start{
+  box-shadow:0 3px 10px color-mix(in srgb,var(--accent) 26%,transparent)!important;
+}
+#panel-classroom #live-talk{
+  box-shadow:0 3px 10px color-mix(in srgb,var(--accent) 24%,transparent)!important;
+}
+#panel-classroom #live-talk[aria-pressed=true]{
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--live-danger,#c8332b) 26%,transparent),
+             0 3px 12px color-mix(in srgb,var(--live-danger,#c8332b) 28%,transparent)!important;
+}
+#panel-classroom #live-end{
+  box-shadow:0 2px 8px color-mix(in srgb,var(--live-danger,#c8332b) 22%,transparent)!important;
+}
+#panel-classroom #classroom-voice .live-controls .stage-btn:not(#live-talk):not(#live-end){
+  box-shadow:0 1px 2px color-mix(in srgb,var(--ink) 8%,transparent);
+}
+#panel-classroom #live-info-toggle[aria-expanded=true]{
+  border-color:color-mix(in srgb,var(--accent) 55%,var(--line))!important;
+  color:var(--ink);
+}
+#panel-classroom #live-info-toggle .live-info-chevron{
+  transition:transform 200ms var(--live-ease-out,cubic-bezier(.23,1,.32,1));
+}
+#panel-classroom #live-info-toggle[aria-expanded=true] .live-info-chevron{
+  transform:rotate(180deg);
+}
+#panel-classroom #live-turn-mode{
+  transition:background-color 180ms ease,border-color 180ms ease,color 180ms ease,box-shadow 180ms ease;
+}
+#panel-classroom .chat-header .classroom-mode-bar button,
+#panel-classroom .chat-header .classroom-modes button,
+#panel-classroom .chat-header-actions .sketch-icon-btn,
+#panel-classroom #classroom-voice .live-controls button,
+#panel-classroom #classroom-voice .live-commands button,
+#panel-classroom #live-info-toggle,
+#panel-classroom #live-recovery button,
+#panel-classroom #live-lesson-context button{
+  transition-property:transform,background-color,border-color,color,box-shadow,opacity;
+  transition-duration:var(--live-dur-press,150ms),180ms,180ms,180ms,180ms,180ms;
+  transition-timing-function:var(--live-ease-out,cubic-bezier(.23,1,.32,1)),ease,ease,ease,ease,ease;
+}
+#panel-classroom #live-start,
+#panel-classroom #live-talk{
+  transition-duration:200ms,180ms,180ms,180ms,200ms,180ms;
+}
+
+/* Origin-aware floating info/readiness drawer (scales from #live-info-toggle at bottom-right). */
+#panel-classroom #live-info-panel{
+  transform-origin:calc(100% - 32px) 100%;
+  opacity:0;visibility:hidden;pointer-events:none;
+}
+#panel-classroom #live-info-panel[data-open=true]{
+  opacity:1;visibility:visible;pointer-events:auto;
+}
+
+/* Prominent keyboard focus rings (at least as visible as hover). */
+#panel-classroom .chat-header .classroom-mode-bar button:focus-visible,
+#panel-classroom .chat-header .classroom-modes button:focus-visible,
+#panel-classroom .chat-header-actions .sketch-icon-btn:focus-visible,
+#panel-classroom #classroom-voice :is(button,select,input,summary,[tabindex]):focus-visible{
+  outline:2.5px solid var(--accent)!important;
+  outline-offset:2px;
+}
+
+/* Prevent unguarded sakuga hover shadows from sticking on touch devices. */
+@media(hover:none),(pointer:coarse){
+  #panel-classroom #classroom-voice :is(.stage-btn,.public-cta):hover:not(:disabled){
+    box-shadow:0 1px 2px color-mix(in srgb,var(--ink) 8%,transparent);
+  }
+  #panel-classroom #live-start:hover:not(:disabled){
+    background:var(--accent)!important;
+    box-shadow:0 3px 10px color-mix(in srgb,var(--accent) 26%,transparent)!important;
+  }
+}
+
+/* Pointer-gated hover microinteractions (never fires sticky hover on touch). */
+@media(hover:hover) and (pointer:fine){
+  #panel-classroom .chat-header .classroom-mode-bar button[aria-pressed=false]:not(:disabled):hover,
+  #panel-classroom .chat-header .classroom-modes button[aria-pressed=false]:not(:disabled):hover{
+    background-color:color-mix(in srgb,var(--sheet) 58%,transparent);
+    color:var(--ink);
+  }
+  #panel-classroom .chat-header-actions .sketch-icon-btn:not(:disabled):hover{
+    background-color:var(--surface-2);
+  }
+  #panel-classroom #live-start:not(:disabled):hover,
+  #panel-classroom #live-talk:not(:disabled):hover{
+    transform:translateY(-1px);
+    box-shadow:0 6px 18px color-mix(in srgb,var(--accent) 30%,transparent)!important;
+  }
+  #panel-classroom #live-end:not(:disabled):hover{
+    transform:translateY(-1px);
+    box-shadow:0 5px 14px color-mix(in srgb,var(--live-danger,#c8332b) 32%,transparent)!important;
+  }
+  #panel-classroom #classroom-voice .live-controls .stage-btn:not(#live-talk):not(#live-end):not(:disabled):hover,
+  #panel-classroom #live-recovery button:not(:disabled):hover,
+  #panel-classroom #live-lesson-context button:not(:disabled):hover{
+    border-color:var(--accent)!important;
+    background-color:var(--surface-2);
+  }
+  #panel-classroom #classroom-voice .live-commands button:not(:disabled):hover{
+    transform:translateY(-1px);
+    border-color:var(--accent);
+    background-color:var(--surface-2);
+  }
+  #panel-classroom #live-info-toggle:not(:disabled):hover{
+    border-color:color-mix(in srgb,var(--accent) 55%,var(--line))!important;
+    background-color:var(--raised)!important;
+    color:var(--ink);
+  }
+}
+
+/* Motion-safe animations, press physics (exact 0.96), GPU phase halos & asymmetric drawer transitions. */
+@media(prefers-reduced-motion:no-preference){
+  /* Test-critical keyframe name: orb-breathe (asserted by tests/voice-v2-browser.mjs). */
+  @keyframes orb-breathe{
+    0%,100%{transform:scale(1)}
+    50%{transform:scale(1.035)}
+  }
+  @keyframes live-aura-breathe{
+    0%,100%{transform:scale(1.02);opacity:.28}
+    50%{transform:scale(1.14);opacity:.62}
+  }
+  @keyframes live-aura-ripple{
+    0%{transform:scale(1.02);opacity:.48}
+    100%{transform:scale(1.22);opacity:0}
+  }
+  @keyframes live-dot-pulse{
+    0%,100%{opacity:1;transform:scale(1)}
+    50%{opacity:.42;transform:scale(.84)}
+  }
+  @keyframes live-turn-in{
+    from{opacity:0;transform:translateY(8px) scale(.985)}
+    to{opacity:1;transform:translateY(0) scale(1)}
+  }
+  @keyframes live-strip-in{
+    from{opacity:0;transform:translateY(6px)}
+    to{opacity:1;transform:translateY(0)}
+  }
+  @keyframes live-disclosure-in{
+    from{opacity:0;transform:translateY(-4px)}
+    to{opacity:1;transform:translateY(0)}
+  }
+
+  /* Idle orb breathes calmly; active orb responds smoothly to audio --level. */
+  #panel-classroom #live-stage:not([data-active=true]) .live-orb{
+    animation:orb-breathe 3.8s var(--live-ease-in-out,cubic-bezier(.77,0,.175,1)) infinite;
+  }
+  #panel-classroom #live-stage[data-active=true] .live-orb{
+    animation:none;
+    transform:scale(calc(1 + var(--level,0) * .06));
+  }
+  #panel-classroom #live-stage[data-phase=muted] .live-orb,
+  #panel-classroom #live-stage[data-phase=error] .live-orb{
+    animation:none;transform:scale(1);
+  }
+
+  /* GPU-only aura rings by active turn/phase (fallbacks first via :where so explicit data-phase wins). */
+  #panel-classroom #live-stage:where([data-active=true])[data-turn=you] .live-orb-wrap::before,
+  #panel-classroom #live-stage[data-phase=listening] .live-orb-wrap::before,
+  #panel-classroom #live-stage[data-phase=recording] .live-orb-wrap::before{
+    animation:none;
+    transform:scale(calc(1.03 + var(--level,0) * .19));
+    opacity:calc(.28 + var(--level,0) * .5);
+    transition:transform 110ms linear,opacity 110ms linear;
+  }
+  #panel-classroom #live-stage[data-phase=recording] .live-orb-wrap::after{
+    animation:none;
+    transform:scale(1.12);opacity:.34;
+    transition:transform 180ms var(--live-ease-out,cubic-bezier(.23,1,.32,1)),opacity 180ms ease;
+  }
+  #panel-classroom #live-stage:where([data-active=true])[data-turn=teacher] .live-orb-wrap::before,
+  #panel-classroom #live-stage[data-phase=speaking] .live-orb-wrap::before{
+    animation:none;
+    transform:scale(calc(1.02 + var(--level,0) * .14));
+    opacity:calc(.32 + var(--level,0) * .42);
+    transition:transform 110ms linear,opacity 110ms linear;
+  }
+  #panel-classroom #live-stage:where([data-active=true])[data-turn=teacher] .live-orb-wrap::after,
+  #panel-classroom #live-stage[data-phase=speaking] .live-orb-wrap::after{
+    animation:live-aura-ripple 1.8s var(--live-ease-out,cubic-bezier(.23,1,.32,1)) infinite;
+  }
+  #panel-classroom #live-stage[data-phase=connecting] .live-orb-wrap::before,
+  #panel-classroom #live-stage[data-phase=thinking] .live-orb-wrap::before{
+    animation:live-aura-breathe 1.4s var(--live-ease-in-out,cubic-bezier(.77,0,.175,1)) infinite;
+  }
+  #panel-classroom #live-stage[data-phase=connecting] .live-orb-wrap::after,
+  #panel-classroom #live-stage[data-phase=thinking] .live-orb-wrap::after,
+  #panel-classroom #live-stage[data-phase=muted] .live-orb-wrap::after,
+  #panel-classroom #live-stage[data-phase=error] .live-orb-wrap::after{
+    animation:none;opacity:0;
+  }
+  #panel-classroom #live-stage[data-phase=muted] .live-orb-wrap::before,
+  #panel-classroom #live-stage[data-phase=error] .live-orb-wrap::before{
+    animation:none;transform:scale(1);
+  }
+
+  /* Subtle status dot pulse during active transient states (always paired with static color). */
+  #panel-classroom #classroom-voice[data-phase=connecting] :is(.live-status-dot,#live-duration::before),
+  #panel-classroom #classroom-voice[data-phase=recording] :is(.live-status-dot,#live-duration::before),
+  #panel-classroom #classroom-voice[data-phase=speaking] :is(.live-status-dot,#live-duration::before),
+  #panel-classroom #classroom-voice[data-readiness-state=checking] .live-ready-dot{
+    animation:live-dot-pulse 1.5s var(--live-ease-in-out,cubic-bezier(.77,0,.175,1)) infinite;
+  }
+
+  /* Transcript turns and command/recovery strips enter cleanly (hidden state lives in from keyframe). */
+  #panel-classroom #live-transcript .live-turn{
+    animation:live-turn-in 200ms var(--live-ease-out,cubic-bezier(.23,1,.32,1)) both;
+  }
+  #panel-classroom #live-transcript .live-turn.assistant{transform-origin:left bottom}
+  #panel-classroom #live-transcript .live-turn.user{transform-origin:right bottom}
+  #panel-classroom #live-commands:not([hidden]),
+  #panel-classroom #live-recovery:not([hidden]),
+  #panel-classroom #live-lesson-context:not([hidden]){
+    animation:live-strip-in 180ms var(--live-ease-out,cubic-bezier(.23,1,.32,1)) both;
+  }
+
+  /* Interruptible asymmetric info/readiness drawer: 220ms enter, 150ms exit. */
+  #panel-classroom #live-info-panel{
+    transform:translateY(8px) scale(.96);
+    transition:opacity var(--live-dur-exit,150ms) var(--live-ease-out,cubic-bezier(.23,1,.32,1)),
+               transform var(--live-dur-exit,150ms) var(--live-ease-out,cubic-bezier(.23,1,.32,1)),
+               visibility 0s linear var(--live-dur-exit,150ms);
+  }
+  #panel-classroom #live-info-panel[data-open=true]{
+    transform:translateY(0) scale(1);
+    transition:opacity var(--live-dur-enter,220ms) var(--live-ease-out,cubic-bezier(.23,1,.32,1)),
+               transform var(--live-dur-enter,220ms) var(--live-ease-out,cubic-bezier(.23,1,.32,1)),
+               visibility 0s linear 0s;
+  }
+  #panel-classroom #live-info-panel details.lesson-disclosure[open]>:not(summary){
+    animation:live-disclosure-in 180ms var(--live-ease-out,cubic-bezier(.23,1,.32,1)) both;
+  }
+
+  /* Unified exact 0.96 press scale on all enabled live controls (placed after hover rules so press wins). */
+  #panel-classroom .chat-header .classroom-mode-bar button:not(:disabled):active,
+  #panel-classroom .chat-header .classroom-modes button:not(:disabled):active,
+  #panel-classroom .chat-header-actions .sketch-icon-btn:not(:disabled):active,
+  #panel-classroom #classroom-voice .live-controls button:not(:disabled):active,
+  #panel-classroom #classroom-voice .live-commands button:not(:disabled):active,
+  #panel-classroom #live-info-toggle:not(:disabled):active,
+  #panel-classroom #live-recovery button:not(:disabled):active,
+  #panel-classroom #live-lesson-context button:not(:disabled):active{
+    transform:scale(.96);
+    opacity:1;
+    transition-duration:var(--live-dur-press,150ms);
+  }
+}
+
+/* Dark theme crispness & projection-friendly contrast polish. */
+:root[data-theme=dark] #panel-classroom .chat-header .classroom-mode-bar button[aria-pressed=true],
+:root[data-theme=dark] #panel-classroom .chat-header .classroom-modes button[aria-pressed=true]{
+  box-shadow:0 1px 4px rgba(0,0,0,.35),inset 0 .5px 0 rgba(255,255,255,.1)!important;
+}
+:root[data-theme=dark] #panel-classroom #live-stage[data-active=true]{
+  box-shadow:inset 0 1px 0 color-mix(in srgb,currentColor 22%,transparent),0 6px 20px rgba(0,0,0,.28);
+}
+:root[data-theme=dark] #panel-classroom .live-orb{
+  border-color:color-mix(in srgb,currentColor 50%,var(--border-dark));
+  box-shadow:0 2px 12px rgba(0,0,0,.35);
+}
+:root[data-theme=dark] #panel-classroom .live-commands button{
+  background:var(--surface-2);
+  border-color:color-mix(in srgb,var(--line) 88%,var(--border-dark));
+  box-shadow:0 1px 2px rgba(0,0,0,.24);
+}
+:root[data-theme=dark] #panel-classroom #live-info-panel{
+  box-shadow:0 14px 36px rgba(0,0,0,.5),0 0 0 1px color-mix(in srgb,var(--line) 80%,transparent);
+}
 
 @keyframes classroom-stage-in{0%{opacity:0;transform:translateY(18px) scale(.88)}62%{opacity:1;transform:translateY(-3px) scale(1.04)}100%{opacity:1;transform:translateY(0) scale(1)}}
 @keyframes classroom-impact{0%{opacity:0;transform:scale(.3) rotate(-10deg)}52%{opacity:1;transform:scale(1.22) rotate(7deg)}100%{opacity:1;transform:scale(1) rotate(0)}}
@@ -202,11 +590,12 @@
 
 @media(max-width:739px){
   #panel-classroom .classroom-chat-window{border-width:0;border-radius:0;box-shadow:none!important}
-  #panel-classroom .chat-header{min-height:60px;padding:8px 14px!important;border-bottom-width:2px}
-  #panel-classroom .chat-teacher-avatar{width:28px!important;height:50px!important}
-  #panel-classroom .chat-title{font-size:18px!important}
+  #panel-classroom .chat-header{border-bottom-width:2px}
+  #panel-classroom .classroom-chat-window[data-mode=live] .chat-header{border-bottom-width:1px}
+  #panel-classroom .chat-teacher-avatar{width:22px!important;height:40px!important}
+  #panel-classroom .chat-title{font-size:17px!important}
   #panel-classroom .chat-header-actions{gap:4px}
-  #panel-classroom .chat-header-actions .sketch-icon-btn{min-height:36px;padding:6px 9px!important;font-size:12px}
+  #panel-classroom .chat-header-actions .sketch-icon-btn{min-height:36px;font-size:12px}
   #panel-classroom .chat-messages-stage{padding:14px 14px 18px!important}
   #panel-classroom .chat-welcome-state{padding:0 4px 14px;gap:10px}
   #panel-classroom .welcome-stage{height:178px;width:min(100%,300px)}
@@ -230,9 +619,6 @@
   #panel-classroom .chat-audio-btn span{display:none}
   #panel-classroom .chat-text-input{min-height:42px!important;height:42px;font-size:16px;padding:9px 4px!important}
   #panel-classroom .chat-send-btn{width:42px!important;min-width:42px!important;height:42px!important;min-height:42px!important}
-  #panel-classroom .classroom-voice{padding:10px 12px 14px!important}
-  #panel-classroom .live-controls{display:grid;grid-template-columns:1fr 1fr;align-items:stretch}
-  #panel-classroom .live-controls #live-start{grid-column:1/-1}
 }
 
 @media(prefers-reduced-motion:reduce){
@@ -240,4 +626,55 @@
   #panel-classroom .welcome-chip-btn,#panel-classroom .chat-bubble-row,#panel-classroom .classroom-typing-bubble i{
     animation:none!important;transition:none!important;
   }
+  /* Test-critical: voice-v2-browser.mjs asserts animationName === 'none' and transitionProperty === 'none'. */
+  #panel-classroom .live-orb,
+  #panel-classroom #live-stage:not([data-active=true]) .live-orb,
+  #panel-classroom #live-stage[data-active=true] .live-orb{
+    animation:none!important;transition:none!important;transition-property:none!important;transform:none!important;
+  }
+  #panel-classroom .live-orb-wrap::before,
+  #panel-classroom .live-orb-wrap::after,
+  #panel-classroom #classroom-voice .live-status-dot,
+  #panel-classroom #classroom-voice .live-ready-dot,
+  #panel-classroom #live-duration::before,
+  #panel-classroom #live-transcript .live-turn,
+  #panel-classroom #live-commands,
+  #panel-classroom #live-recovery,
+  #panel-classroom #live-lesson-context,
+  #panel-classroom #live-info-panel details.lesson-disclosure[open]>:not(summary){
+    animation:none!important;transition:none!important;transform:none!important;
+  }
+  /* Gentle opacity-only cross-fade for the info/readiness drawer (zero spatial travel). */
+  #panel-classroom #live-info-panel{
+    opacity:0;visibility:hidden;pointer-events:none;transform:none!important;
+    transition:opacity var(--live-dur-exit,150ms) ease,visibility 0s linear var(--live-dur-exit,150ms)!important;
+  }
+  #panel-classroom #live-info-panel[data-open=true]{
+    opacity:1;visibility:visible;pointer-events:auto;transform:none!important;
+    transition:opacity var(--live-dur-exit,150ms) ease,visibility 0s linear 0s!important;
+  }
+  /* Remove hover/press spatial travel; keep safe minimal opacity feedback and instant chevron orientation. */
+  #panel-classroom .chat-header .classroom-mode-bar button,
+  #panel-classroom .chat-header .classroom-modes button,
+  #panel-classroom .chat-header-actions .sketch-icon-btn,
+  #panel-classroom #classroom-voice .live-controls button,
+  #panel-classroom #classroom-voice .live-commands button,
+  #panel-classroom #live-info-toggle,
+  #panel-classroom #live-recovery button,
+  #panel-classroom #live-lesson-context button{
+    transform:none!important;
+    transition:background-color 150ms ease,border-color 150ms ease,color 150ms ease,opacity 150ms ease!important;
+  }
+  #panel-classroom .chat-header .classroom-mode-bar button:not(:disabled):active,
+  #panel-classroom .chat-header .classroom-modes button:not(:disabled):active,
+  #panel-classroom .chat-header-actions .sketch-icon-btn:not(:disabled):active,
+  #panel-classroom #classroom-voice .live-controls button:not(:disabled):active,
+  #panel-classroom #classroom-voice .live-commands button:not(:disabled):active,
+  #panel-classroom #live-info-toggle:not(:disabled):active,
+  #panel-classroom #live-recovery button:not(:disabled):active,
+  #panel-classroom #live-lesson-context button:not(:disabled):active{
+    opacity:.84;
+  }
+  #panel-classroom #live-info-toggle .live-info-chevron{transition:none!important}
+  #panel-classroom #live-info-toggle[aria-expanded=true] .live-info-chevron{transform:rotate(180deg)}
 }
