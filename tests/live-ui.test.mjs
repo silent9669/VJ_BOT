@@ -580,3 +580,65 @@ test('blocked autoplay offers an explicit audio action and a late playback rejec
   ui.windowEvents.pagehide();reject(new Error('closed'));await new Promise(resolve=>setImmediate(resolve));
   assert.equal(ui.element('live-play-audio').hidden,true);assert.match(ui.element('live-status').textContent,/kết thúc/);
 });
+
+test('live info drawer toggles cleanly, closes on Escape and auto-closes when starting a session',async()=>{
+  const ui=liveUI();
+  let focusedToggle=null;
+  ui.element('live-info-toggle').focus=opts=>{focusedToggle=opts;};
+  await ui.context.openLiveConversation();
+  assert.equal(ui.element('live-info-panel').dataset.open,'false');
+  assert.equal(ui.element('live-info-panel').inert,true);
+  assert.equal(ui.element('live-info-toggle').getAttribute('aria-expanded'),'false');
+  ui.element('live-info-toggle').events.click();
+  assert.equal(ui.element('live-info-panel').dataset.open,'true');
+  assert.equal(ui.element('live-info-panel').inert,false);
+  assert.equal(ui.element('live-info-toggle').getAttribute('aria-expanded'),'true');
+  ui.element('live-info-panel').events.keydown({key:'Escape'});
+  assert.equal(ui.element('live-info-panel').dataset.open,'false');
+  assert.equal(ui.element('live-info-panel').inert,true);
+  assert.equal(focusedToggle?.preventScroll,true);
+  ui.element('live-info-toggle').events.click();
+  assert.equal(ui.element('live-info-panel').dataset.open,'true');
+  try{
+    await ui.element('live-start').events.click();
+    assert.equal(ui.element('live-info-panel').dataset.open,'false');
+    assert.equal(ui.element('live-info-panel').inert,true);
+  }finally{ui.windowEvents.pagehide();}
+});
+
+test('live voice syncs phase, active, and readiness summary attributes across idle, active, muted, and error states',async()=>{
+  const ui=liveUI();
+  await ui.context.openLiveConversation();
+  assert.equal(ui.element('classroom-voice').dataset.phase,'idle');
+  assert.equal(ui.element('live-stage').dataset.phase,'idle');
+  assert.equal(ui.element('classroom-voice').dataset.active,'false');
+  assert.equal(ui.element('classroom-voice').dataset.readinessState,'idle');
+  assert.equal(ui.element('live-ready-summary').textContent,'Chi tiết');
+  assert.equal(ui.element('live-ready-chat').dataset.state,'pending');
+  try{
+    await ui.element('live-start').events.click();
+    assert.equal(ui.element('classroom-voice').dataset.active,'true');
+    assert.equal(ui.element('classroom-voice').dataset.phase,'listening');
+    assert.equal(ui.element('live-stage').dataset.phase,'listening');
+    assert.equal(ui.element('classroom-voice').dataset.readinessState,'ready');
+    assert.equal(ui.element('live-ready-summary').textContent,'Sẵn sàng');
+    assert.equal(ui.element('live-ready-chat').dataset.state,'ok');
+    ui.element('live-mute').events.click();
+    assert.equal(ui.element('classroom-voice').dataset.phase,'muted');
+    assert.equal(ui.element('live-stage').dataset.phase,'muted');
+    ui.element('live-mute').events.click();
+    assert.equal(ui.element('classroom-voice').dataset.phase,'listening');
+    ui.element('live-end').events.click();
+    ui.channel.emit({type:'session.closed'});
+    assert.equal(ui.element('classroom-voice').dataset.active,'false');
+    assert.equal(ui.element('classroom-voice').dataset.phase,'idle');
+  }finally{ui.windowEvents.pagehide();}
+
+  const failed=liveUI({settings:{is_admin:false,source:'own',own:{protocol:'openai',base_url:'https://openrouter.ai/api/v1',model:'m'}}});
+  await failed.context.openLiveConversation();
+  await failed.element('live-start').events.click();
+  assert.equal(failed.element('classroom-voice').dataset.phase,'error');
+  assert.equal(failed.element('classroom-voice').dataset.readinessState,'error');
+  assert.equal(failed.element('live-ready-summary').textContent,'Cần kiểm tra');
+  assert.equal(failed.element('live-ready-voice').dataset.state,'error');
+});
