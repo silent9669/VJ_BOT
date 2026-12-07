@@ -544,7 +544,7 @@ async function runLiveBrowser(debuggerUrl,origin){
     await until('PTT recording starts after microphone permission',async()=>await talkPressed()==='true');
     assert.ok(await observe(()=>window.voiceSmoke.output[4].stopped && window.voiceSmoke.output[4].context.state==='running'),
       'Barge-in did not stop playback and preserve the running context');
-    await pause(520);
+    await pause(1200);
     await press(' ');
     await until('transcribed reply',async()=>await playing()===6 && await turn()==='you');
     assert.ok(await observe(()=>window.voiceSmoke.microphone.getTracks().every(track=>track.readyState==='ended')),
