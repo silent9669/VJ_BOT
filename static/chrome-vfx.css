@@ -21,6 +21,7 @@
   body:not(.sidebar-expanded) #app-sidebar #lam-walker{max-width:52px;height:70px;min-height:70px;padding:5px;border-radius:15px}
   body:not(.sidebar-expanded) #app-sidebar #lam-walker img{width:30px;height:55px}
 }
+@media(min-width:900px) and (max-height:960px){#app-sidebar .sidebar-companion{display:none}}
 
 /* Sakuga scene cut: a fast ink/speed-line sweep plus a restrained panel rise. */
 .chrome-scene-wipe{
