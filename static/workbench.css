@@ -224,7 +224,8 @@
   #panel-classroom .chat-audio-btn {min-width:44px;padding:8px}
   #panel-classroom .chat-audio-btn span {display:none}
   #panel-classroom .chat-text-input {font-size:16px}
-  #panel-classroom #classroom-voice:not([hidden]) {padding:8px 12px calc(10px + var(--sa-b,0px));gap:8px}
+  #panel-classroom #classroom-voice:not([hidden]) {padding:8px 12px 10px;gap:8px}
+  #panel-classroom #classroom-voice:not([hidden]):has(#live-end:not([hidden])) {padding-bottom:calc(10px + var(--sa-b,0px))}
   #panel-classroom #live-stage {grid-template-columns:52px minmax(0,1fr) 84px;min-height:72px;gap:12px;padding:10px 12px;border-radius:18px}
   #panel-classroom .live-orb-wrap {width:52px;height:52px}
   #panel-classroom .live-id h2 {font-size:14.5px}
@@ -237,7 +238,7 @@
   #panel-classroom #live-info-panel {left:0;right:0;width:auto}
   #panel-classroom #live-commands {gap:5px}
   #panel-classroom #live-commands button {min-height:32px;padding:4px 10px;font-size:12px}
-  #panel-classroom .live-controls {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:0;align-items:stretch}
+  #panel-classroom .live-controls {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.38fr);gap:8px;padding:0;align-items:stretch}
   #panel-classroom .live-controls:has(#live-turn-mode[hidden]) {grid-template-columns:1fr 1fr}
   #panel-classroom .live-controls #live-start {grid-column:1/-1;min-height:48px;width:100%;min-width:0;border-radius:16px!important;font-size:15.5px!important}
   #panel-classroom .live-controls #live-play-audio {grid-column:1/-1;order:-2;min-height:46px;width:100%}
