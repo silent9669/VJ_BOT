@@ -145,7 +145,7 @@ input::placeholder,textarea::placeholder {color:var(--muted);opacity:1}
 .chat-send-btn,.chat-audio-btn {height:44px;min-width:44px;padding:8px 12px;font-size:13px}.chat-send-btn svg {display:none}
 .classroom-modes,.live-lesson-context,.live-recovery,.live-readiness,.teacher-volume{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;min-width:0}
 .classroom-chat-window>.classroom-modes{padding:6px 16px;flex:none}
-.classroom-modes button[aria-pressed=true]{background:var(--ink);color:var(--sheet)}
+.classroom-modes button[aria-pressed=true],.classroom-modes button[aria-pressed=true]:hover:not(:disabled){background:var(--ink);color:var(--sheet)}
 .live-lesson-context,.live-recovery{font-size:13px;overflow-wrap:anywhere}
 .live-lesson-context strong{flex:1 1 12rem}
 .live-lesson-context[hidden],.live-recovery[hidden],.live-readiness[hidden],#panel-classroom:has(.classroom-chat-window[data-mode=live]) #chat-lesson-context{display:none}
